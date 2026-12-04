@@ -1,0 +1,411 @@
+/**
+ * 项目层样式
+ *
+ * base.css 是设计稿的视觉基线（色板、卡片、表单、地图、登录页），此文件只做：
+ *   1. 移动端外壳修正：动态视口、安全区、惯性滚动；
+ *   2. 触控细节：点击态、长按菜单、输入框字号（避免 iOS 聚焦缩放）；
+ *   3. 项目新增块：更新提示条、录入提示、统计条、空态按钮等。
+ * 顺序上必须在 base.css 之后引入。
+ */
+
+html,
+body {
+  height: 100%;
+  height: 100dvh;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.app {
+  isolation: isolate;
+  background: var(--bg);
+}
+
+/* 输入区域恢复可选择 / 可长按，否则现场无法复制单号、电话 */
+input,
+textarea,
+select,
+.paper,
+.kv b,
+.apply-code,
+.code {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.page-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* iOS 对 <16px 的输入框会在聚焦时放大整页，这里统一到 16px */
+@media (max-width: 430px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* 统一按压反馈：移动端没有 hover，用 :active 给出手感 */
+.btn:active,
+.apply-card:active,
+.mine-row:active,
+.role-card:active,
+.fab-apply:active,
+.topbar-btn:active,
+.photo-action:active {
+  transform: scale(0.985);
+  filter: brightness(0.98);
+}
+
+.btn:disabled,
+.btn.is-disabled {
+  opacity: 0.72;
+}
+
+.btn,
+.apply-card,
+.mine-row,
+.role-card,
+.fab-apply,
+.tabbar a,
+.chip,
+.pill,
+.status-pills button,
+.seg-tabs > button,
+.radio,
+.check,
+.choice {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 顶栏按钮在窄屏（320~360）不换行 */
+.topbar h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-btn {
+  white-space: nowrap;
+}
+
+/* 底部标签栏：4 个标签时字号略收，避免 320px 屏挤在一起 */
+.tabbar a {
+  font-size: 11px;
+  line-height: 1.2;
+  gap: 3px;
+  padding-top: 4px;
+}
+
+.tabbar a svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* 空态：设计稿只有一行灰字，这里补一个可操作的空态容器 */
+.empty {
+  padding: 36px 16px;
+  line-height: 1.7;
+}
+
+.empty .empty-sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--hint);
+  font-size: 12px;
+}
+
+/* 顶部统计条：工作台 / 总图共用 */
+.stat-grid.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.stat.alert b {
+  color: var(--red);
+}
+
+.stat.ok b {
+  color: var(--green);
+}
+
+/* 审批动作区：主次按钮上下排，拇指区更大 */
+.action-col .action-row .btn {
+  min-height: 46px;
+}
+
+/* 表单补充说明 */
+.form-note {
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--hint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.form-row .form-pick b,
+.form-pick b {
+  font-weight: 600;
+}
+
+.form-pick em {
+  font-style: normal;
+}
+
+/* 地图上的操作提示（选路段时显示在底部） */
+.map-hint {
+  flex: none;
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #eef4ff;
+  color: #3a5a91;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.map-hint.warn {
+  background: #fff6df;
+  color: #7a5410;
+}
+
+/* 总图时段摘要 */
+.overview-meta b {
+  color: var(--primary-deep);
+}
+
+/* 冲突 / 严重标记在卡片右上角时不再绝对定位，避免遮挡单号 */
+.app-card .flag {
+  position: static;
+  margin-left: auto;
+}
+
+/* 会议卡片里的操作按钮间距（设计稿用 .stack，此处补足触控高度） */
+.stack .btn {
+  min-height: 44px;
+}
+
+/* 时间线最后一条不留多余间距 */
+.timeline:last-child {
+  margin-bottom: 0;
+}
+
+/* 详情页的键值行允许长文本换行 */
+.kv b,
+.paper-row b {
+  word-break: break-word;
+}
+
+/* PWA 新版本提示条 */
+.update-banner {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--tab) + 12px + env(safe-area-inset-bottom));
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #163a86;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 10px 24px #10233f38;
+}
+
+.update-banner span {
+  flex: 1;
+  min-width: 0;
+}
+
+.update-banner button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: #fff;
+  color: #163a86;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.update-banner .close {
+  flex: none;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #cfe0ff;
+  font-size: 18px;
+  font-weight: 400;
+}
+
+/* 投诉照片可点开查看 */
+.photo-grid a {
+  display: block;
+  width: 96px;
+  height: 96px;
+}
+
+/* 选路段页底部确认条在安全区之上 */
+.pick-bar {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+
+/* 横向滚动容器（车辆/安全措施很多时） */
+.scroll-x {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+/* 长文本按词换行 */
+.apply-row b,
+.apply-code {
+  word-break: break-word;
+}
+
+/* 选段条目：文字可换行，删除按钮不许被挤成竖排 */
+.seg-item > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.seg-item > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 卡片内的文字链接（如协调会「查看冲突对比」），保持主色、不撑高卡片 */
+.app-card .linkish.text-btn,
+.block .linkish.text-btn {
+  min-height: 28px;
+  padding: 2px 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* 顶栏返回：设计稿是无底色的裸箭头，button 需要清掉 UA 边框与底色 */
+.topbar .back-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: #1e2a44;
+}
+
+.topbar .back-btn:active {
+  background: #f1f5fa;
+  border-radius: 18px;
+}
+
+/* 地图手势与命中判定都在容器上做，SVG 层不再单独接收指针事件 */
+.map-overlay,
+.map-canvas svg {
+  pointer-events: none;
+}
+
+/* 校验失败：滚动到对应字段后短暂高亮，比只弹 toast 更容易找到位置 */
+.field-flash {
+  border-radius: 10px;
+  animation: field-flash 1.5s ease-out;
+}
+
+@keyframes field-flash {
+  0%,
+  55% {
+    background-color: rgba(226, 59, 59, 0.14);
+    box-shadow: inset 0 0 0 2px rgba(226, 59, 59, 0.5);
+  }
+
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 2px rgba(226, 59, 59, 0);
+  }
+}
+
+/* 窄屏（iPhone SE / 320px）微调 */
+@media (max-width: 359px) {
+  .pad {
+    padding: 10px;
+  }
+
+  .apply-code {
+    font-size: 15px;
+  }
+
+  .tabbar a {
+    font-size: 10px;
+  }
+
+  .login-hero h1 {
+    font-size: 25px;
+  }
+}
+
+/* 降低动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  /* 关掉动画后仍要能看见高亮，改成静态底色，由脚本 1.5s 后移除类名 */
+  .field-flash {
+    animation: none !important;
+    background-color: rgba(226, 59, 59, 0.14);
+    box-shadow: inset 0 0 0 2px rgba(226, 59, 59, 0.5);
+  }
+}
+
+/* 接口加载三态：加载中 / 失败重试 / 空数据 */
+.state {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--hint);
+  font-size: 13px;
+}
+
+.state p {
+  margin: 10px 0 0;
+  line-height: 1.7;
+}
+
+.state.error p {
+  color: #b42318;
+  margin-bottom: 12px;
+}
+
+.state .btn {
+  min-width: 120px;
+}
+
+.spinner {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #d7e0ee;
+  border-top-color: #0f3d91;
+  border-radius: 50%;
+  animation: state-spin 0.8s linear infinite;
+}
+
+@keyframes state-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

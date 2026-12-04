@@ -1,0 +1,162 @@
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+import type { Role } from '@/types'
+import { useAuthStore } from '@/stores/auth'
+import { useMapStore } from '@/stores/map'
+import { useMetaStore } from '@/stores/meta'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** 无需登录 */
+    public?: boolean
+    /** 仅该角色可进入 */
+    role?: Role
+    title?: string
+    /** 底部标签栏归属 */
+    tab?: 'home' | 'work' | 'map' | 'complaint' | 'mine'
+  }
+}
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    name: 'login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { public: true, title: '登录' },
+  },
+
+  // ---------------- 劳务分包 ----------------
+  {
+    path: '/labor',
+    name: 'labor-home',
+    component: () => import('@/views/labor/LaborHomeView.vue'),
+    meta: { role: 'LABOR', tab: 'home', title: '占道申请' },
+  },
+  {
+    path: '/labor/new',
+    name: 'labor-new',
+    component: () => import('@/views/labor/LaborWizardView.vue'),
+    meta: { role: 'LABOR', title: '新建占道申请' },
+  },
+  {
+    path: '/labor/edit/:id',
+    name: 'labor-edit',
+    component: () => import('@/views/labor/LaborWizardView.vue'),
+    meta: { role: 'LABOR', title: '修改占道申请' },
+  },
+  {
+    path: '/labor/pick',
+    name: 'labor-pick',
+    component: () => import('@/views/labor/RoadPickView.vue'),
+    meta: { role: 'LABOR', title: '选择占道位置' },
+  },
+  {
+    path: '/labor/app/:id',
+    name: 'labor-detail',
+    component: () => import('@/views/labor/LaborDetailView.vue'),
+    meta: { role: 'LABOR', title: '申请详情' },
+  },
+  {
+    path: '/labor/complaints',
+    name: 'labor-complaints',
+    component: () => import('@/views/labor/ComplaintListView.vue'),
+    meta: { role: 'LABOR', tab: 'complaint', title: '现场投诉' },
+  },
+  {
+    path: '/labor/complaint/:id',
+    name: 'labor-complaint-new',
+    component: () => import('@/views/labor/ComplaintCreateView.vue'),
+    meta: { role: 'LABOR', title: '现场投诉' },
+  },
+  {
+    path: '/labor/complaint-record/:id',
+    name: 'labor-complaint-record',
+    component: () => import('@/views/labor/ComplaintRecordView.vue'),
+    meta: { role: 'LABOR', title: '投诉详情' },
+  },
+
+  // ---------------- 项目管理人员 ----------------
+  {
+    path: '/manager',
+    name: 'manager-workbench',
+    component: () => import('@/views/manager/WorkbenchView.vue'),
+    meta: { role: 'MANAGER', tab: 'work', title: '审批工作台' },
+  },
+  {
+    path: '/manager/app/:id',
+    name: 'manager-detail',
+    component: () => import('@/views/manager/ManagerDetailView.vue'),
+    meta: { role: 'MANAGER', title: '审批详情' },
+  },
+  {
+    path: '/manager/edit/:id',
+    name: 'manager-edit',
+    component: () => import('@/views/manager/ManagerEditView.vue'),
+    meta: { role: 'MANAGER', title: '编辑本单' },
+  },
+  {
+    path: '/manager/conflict/:featureId',
+    name: 'manager-conflict',
+    component: () => import('@/views/manager/ConflictView.vue'),
+    meta: { role: 'MANAGER', title: '冲突对比' },
+  },
+  {
+    path: '/manager/meeting',
+    name: 'manager-meeting',
+    component: () => import('@/views/manager/MeetingView.vue'),
+    meta: { role: 'MANAGER', title: '次日协调会' },
+  },
+  {
+    path: '/manager/complaints',
+    name: 'manager-complaints',
+    component: () => import('@/views/manager/ManagerComplaintsView.vue'),
+    meta: { role: 'MANAGER', tab: 'complaint', title: '投诉处理' },
+  },
+  {
+    path: '/map',
+    name: 'overview',
+    component: () => import('@/views/manager/OverviewView.vue'),
+    meta: { role: 'MANAGER', tab: 'map', title: '占道总图' },
+  },
+
+  // ---------------- 公共 ----------------
+  {
+    path: '/mine',
+    name: 'mine',
+    component: () => import('@/views/MineView.vue'),
+    meta: { tab: 'mine', title: '我的' },
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+export const router = createRouter({
+  // hash 模式：静态服务器、主屏独立窗口、内嵌 WebView 刷新都不会 404
+  history: createWebHashHistory(),
+  routes,
+  scrollBehavior: () => ({ top: 0 }),
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  // 刷新页面时先校验令牌，避免用过期身份进入页面
+  if (!auth.ready) await auth.restore()
+  const home = auth.role === 'MANAGER' ? '/manager' : '/labor'
+
+  if (to.meta.public) {
+    return auth.authed && auth.role ? { path: home, replace: true } : true
+  }
+  if (!auth.authed || !auth.role) {
+    return { path: '/', replace: true }
+  }
+  if (to.meta.role && to.meta.role !== auth.role) {
+    return { path: home, replace: true }
+  }
+  // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口
+  const map = useMapStore()
+  const meta = useMetaStore()
+  await Promise.all([map.ensure(), meta.ensure()])
+  return true
+})
+
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · 占道管理` : '水平交通临时占道综合管理系统'
+})

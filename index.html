@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <!-- viewport-fit=cover：刘海屏 / 灵动岛 / 底部手势条交给 env(safe-area-inset-*) 处理 -->
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>水平交通临时占道综合管理系统</title>
+  <meta name="description" content="水平交通临时占道申请、审批、占道总图与现场投诉 · 移动端" />
+
+  <!-- 系统状态栏：浅色顶栏配深色文字，与 manifest.theme_color 一致 -->
+  <meta name="theme-color" content="#ffffff" />
+
+  <!-- 添加到主屏幕：iOS 18 仍以 apple-mobile-web-app-capable 决定是否独立窗口 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="占道管理" />
+  <meta name="application-name" content="占道管理" />
+
+  <!-- 工号、电话容易被识别成号码加下划线，关掉 -->
+  <meta name="format-detection" content="telephone=no, email=no, address=no" />
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="apple-touch-icon" sizes="152x152" href="/pwa-152x152.png" />
+  <link rel="apple-touch-icon" sizes="167x167" href="/pwa-167x167.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
+
+  <!-- iOS 独立运行启动画面：每张按「CSS 宽高 + 像素比」精确匹配，缺失会白屏 -->
+  <link rel="apple-touch-startup-image" href="/startup/750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+  <link rel="apple-touch-startup-image" href="/startup/1242x2208.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+
+  <!--
+    启动骨架。样式内联在 head：外链 CSS 还没下来时就得生效，否则会白闪。
+    尺寸与配色写死，不引用 CSS 变量 —— 此刻 app.css 还不存在。
+  -->
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background: #eef4ff;
+    }
+    #boot {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: linear-gradient(180deg, #eaf2ff, #f7faff 60%);
+      transition: opacity 0.26s ease;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #boot.is-gone {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #boot img {
+      display: block;
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      box-shadow: 0 10px 24px rgba(59, 124, 255, 0.22);
+    }
+    #boot-tip {
+      margin: 0;
+      color: #5c7ba6;
+      font-size: 13px;
+      line-height: 1.6;
+      font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="boot" aria-hidden="true">
+    <img src="/pwa-192x192.png" width="84" height="84" alt="" />
+    <p id="boot-tip">正在加载占道数据…</p>
+  </div>
+
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

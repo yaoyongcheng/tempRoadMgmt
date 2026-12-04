@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-*
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+coverage
+.vite
+dev-dist
+
+# 本地工具数据（项目记忆等），不进仓库
+.workbuddy
