@@ -136,7 +136,7 @@ src/
 
 ## 业务规则落点
 
-- **提报截止**：当日 15:30 后不可再提交次日申请（`utils/time.ts#isPastDeadline`），首页 FAB 置灰并给出线下沟通提示；后端也校验，前端只是提前拦。
+- **提报截止**：原「当日 15:30 后不可再提交次日申请」的限制已取消（前端 `isPastDeadline`、后端 `OCCUPY_DEADLINE_PASSED` 均已移除），当天任意时间都可提交次日申请；`app.occupy.deadline` 配置项与 `/api/meta` 的 `deadline` 字段保留未启用，便于日后恢复。
 - **一段一单**：劳务侧一次只能选一段路（提交前拦截）；场保部侧一条申请最多 3 段。
 - **冲突判定**：同日 + 道路要素有交集 + 时间重叠 ≥ 30 分钟即冲突，双方都全占记为严重。列表与审批详情以服务端 `conflict` 为准，编辑态与总图预览用 `utils/conflict.ts#detectFormConflicts` 本地实时算。
 - **道路着色**：全占红、半占黄、不占绿、冲突紫（`types.ts#ROAD_HEX`），总图与详情共用一套 `colorMap`。

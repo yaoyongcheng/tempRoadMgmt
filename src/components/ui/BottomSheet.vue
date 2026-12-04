@@ -60,12 +60,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <style scoped>
 .sheet-enter-active,
 .sheet-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 
 .sheet-enter-active .sheet,
 .sheet-leave-active .sheet {
-  transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.3, 1);
+  transition: transform var(--dur-page) var(--ease-out);
 }
 
 .sheet-enter-from,

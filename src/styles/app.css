@@ -320,7 +320,7 @@ select,
 /* 校验失败：滚动到对应字段后短暂高亮，比只弹 toast 更容易找到位置 */
 .field-flash {
   border-radius: 10px;
-  animation: field-flash 1.5s ease-out;
+  animation: field-flash 1.5s var(--ease-out);
 }
 
 @keyframes field-flash {
@@ -408,4 +408,287 @@ select,
   to {
     transform: rotate(360deg);
   }
+}
+
+/* =====================================================================
+ * 交互过渡层（2026-12）
+ *
+ * 只解决「看得见的中间态」，不动布局、配色与业务：
+ *   1. 页面切换：新页自右侧进入、返回时整页右滑退出、同层一级页淡入淡出；
+ *   2. 按压反馈：按下沿同一条曲线缩到 0.96，松开原路回落（此前是瞬变）；
+ *   3. 内容上屏：空态与卡片不再硬切，淡入 200ms，不做位移以免顶动列表；
+ *   4. 时长与缓动收敛到一套令牌，组件里的硬编码时长一并改读令牌。
+ *
+ * 追加在文件末尾：base.css 是设计稿视觉基线，这里只做覆盖，顺序必须在其后。
+ * ===================================================================== */
+
+:root {
+  /* 缓动：统一减速度曲线，进出同一手感 */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* 时长阶梯：按压 < 状态色 < 内容淡入 < 整页转场 */
+  --dur-tap: 120ms;
+  --dur-fast: 160ms;
+  --dur-base: 200ms;
+  --dur-page: 260ms;
+  --dur-page-out: 220ms;
+}
+
+/* ---------- 1. 页面转场 ----------
+   页面组件多为多根（AppShell + 各自的 BottomSheet），不能直接套在
+   <component :is> 上（Vue 会因 fragment 根节点拒绝动画）。这里加一层
+   .route-view 作为唯一子元素承接转场。
+
+   .route-stage 不再设 position：转场期间两页都绝对定位，需要以 .app
+   作为包含块，否则会以本层为基准算出错误高度并顶掉底部安全区。 */
+.route-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.route-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 转场期间两页并存：绝对定位叠放，避免出现两个文档流把页面撑高。
+ *
+ * 每条转场层都必须自带一块不透明底板。页面根（.page）本身是透明的，
+ * 底色一直由 .app 提供 —— 两页叠在一起时，下层列表的卡片和文字会直接
+ * 透过上层空白处显出来，这正是「滑动时页面重叠、文字重影」的根因。
+ * 补上 var(--bg) 之后，上层永远是一整块实心页面。 */
+.route-push-enter-active,
+.route-push-leave-active,
+.route-pop-enter-active,
+.route-pop-leave-active,
+.route-tab-enter-active,
+.route-tab-leave-active {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+}
+
+/* 层级写死，不依赖两层的插入顺序：动的那层在上，垫底的那层在下 */
+.route-push-enter-active,
+.route-pop-leave-active,
+.route-tab-leave-active {
+  z-index: 2;
+}
+
+/* 退场页不再接收点击：动画期间用户已经在点下一屏，别让旧页吃掉第一次手势 */
+.route-push-leave-active,
+.route-pop-leave-active,
+.route-tab-leave-active {
+  pointer-events: none;
+}
+
+/* 前进：新页从右侧整块滑入盖住旧页，旧页保持原位不动。
+ *
+ * 「只动上层」是对齐 xycDigitalMap 的 subEnter：两层同时反向位移时，
+ * 中途任何一帧都有两条移动中的边界，内容一密就看成穿插；
+ * 旧页静止时，边界始终是一条干净的直线，看起来就是页面被推走。
+ * 位移仍走 transform，不触发重排；will-change 只加在转场期，结束即撤。 */
+.route-push-enter-active {
+  transition: transform var(--dur-page) var(--ease-out);
+  will-change: transform;
+}
+
+.route-push-enter-from {
+  transform: translateX(100%);
+}
+
+/* 旧页在新页盖满前不能消失，否则最后一瞬会露出 .app 底色（闪一下）。
+ * 所以退出时长必须 ≥ 进入时长（--dur-page，不能再是 --dur-page-out）；
+ * 不写 leave-to 的 transform，属性没有变化 —— 视觉上就是原地不动。
+ * 仍然声明 transition，是因为 Transition 靠它计算何时移除旧节点。 */
+.route-push-leave-active {
+  transition: transform var(--dur-page) var(--ease-out);
+}
+
+/* 返回：当前页（详情 / 编辑）整块右滑退出，露出的上一页保持原位。
+ * 与 subLeave 的 0.22s 对齐，比进入稍快，返回的手感更干脆。 */
+.route-pop-leave-active {
+  transition: transform var(--dur-page-out) var(--ease-out);
+  will-change: transform;
+}
+
+.route-pop-leave-to {
+  transform: translateX(100%);
+}
+
+/* 上一页不需要「回位」，它本来就在原位；只让它保持绝对定位占满整屏，
+ * 免得退出那 220ms 里从绝对定位切回流内、高度重算带出一次跳动。 */
+.route-pop-enter-active {
+  transition: transform var(--dur-page-out) var(--ease-out);
+}
+
+/* 同层一级页（底栏互切）与 replace：只做旧页淡出。
+   整页左右滑会把底栏一起带着跑，看起来像「换了个应用」，语义是错的；
+   而两页同时淡入淡出会出现「各 50% 透明度」的一瞬，底色透上来、画面发白。
+   这里让新页直接就位（在下），旧页盖在上面溶解掉：全程保持不透明，只有一层在动。 */
+.route-tab-enter-active {
+  transition: none;
+}
+
+.route-tab-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-out);
+  z-index: 2;
+}
+
+.route-tab-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 2. 按压反馈 ----------
+   :active 的按下是瞬时的（符合触感），这里补的是「松开」那段回落；
+   不加位移，避免和卡片的布局位置打架。 */
+.btn,
+.apply-card,
+.mine-row,
+.role-card,
+.fab-apply,
+.topbar-btn,
+.photo-action,
+.status-pills button,
+.chip {
+  transition: transform var(--dur-tap) var(--ease-out),
+    filter var(--dur-tap) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+/* 小控件压得更明显一些；卡片维持 0.985 的细微反馈（见上方原有规则） */
+.btn:active,
+.tabbar a:active,
+.status-pills button:active,
+.seg-tabs > button:active {
+  transform: scale(0.96);
+  filter: brightness(0.98);
+}
+
+/* 底栏单独写：transition 是整体替换，要和上面的组规则合在一起才不会漏掉 filter */
+.tabbar a {
+  transition: transform var(--dur-tap) var(--ease-out),
+    filter var(--dur-tap) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+/* ---------- 3. 内容上屏 ----------
+   空态与卡片此前是「插入即满」，从加载态切过来会硬跳一下。加一层极短淡入，
+   只动 opacity：位移会让相邻卡片跟着挪，列表反而更晃。 */
+@keyframes state-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.state,
+.empty,
+.apply-card {
+  animation: state-in var(--dur-base) var(--ease-out);
+}
+
+/* =====================================================================
+ * 底栏切换：选中态 / 过渡 / 布局稳定
+ *
+ * 参考 xycDigitalMap 的底栏（图标缩放 + 顶部指示条），但这里多做了一件事：
+ * 处理「切换那 160ms 里有两条底栏」的问题。旧页那条读不到新路由（退场组件
+ * 已卸载、路由引用冻结），会一直亮着上一项，所以下面把它瞬时隐藏，
+ * 屏上只留新页那条 —— 两条位置完全重合，露出来的过程没有任何位移。
+ *
+ * 指示条与图标缩放都用 transform + opacity，不改宽高、不参与布局，
+ * 所以底栏高度、四个 tab 的等分宽度在任何时刻都不变。
+ * ===================================================================== */
+
+/* 指示条需要一个定位上下文；只加 position，不动原有 flex 布局 */
+.tabbar a {
+  position: relative;
+}
+
+/* 标签不换行：320px 窄屏 + 4 个 tab 时，字重变粗可能把文案挤成两行，
+   那一瞬间底栏会多出一行字高，整条跟着变高。 */
+.tabbar a span {
+  white-space: nowrap;
+}
+
+/* 当前项：18×2 的短条，贴在图标上方。用 currentColor 跟随选中色，
+   以后换主色只改 --primary，不用来这里再对一次色值。
+
+   位置说明：不再贴底栏上边缘（原来 top:0），改为 5px 下移。
+   a 的内边距 4px + flex 居中留白约 6.4px，图标顶边实际落在 10.4px；
+   条占 5~7px，与图标留约 3px 间隙 —— 指示条归属图标而不是归属底栏边框。
+   只改 top，宽高/圆角/颜色一律未动，也不参与布局，底栏高度与四等分宽度不变。 */
+.tabbar a.on::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 18px;
+  height: 2px;
+  margin-left: -9px;
+  border-radius: 0 0 1px 1px;
+  background: currentColor;
+  opacity: 0.9;
+}
+
+/* 指示条从中间展开、图标轻微回弹：两者同一条时长与缓动，
+   避免出现「条先到、图标后到」的两段式节奏。 */
+@keyframes tab-mark {
+  from {
+    transform: scaleX(0.15);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 0.9;
+  }
+}
+
+@keyframes tab-pop {
+  from {
+    transform: scale(0.84);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tabbar a.on::after {
+    animation: tab-mark var(--dur-page) var(--ease-out);
+  }
+
+  .tabbar a.on svg {
+    animation: tab-pop var(--dur-page) var(--ease-out);
+  }
+}
+
+/* 切到另一个一级页时，退场那页的底栏要立刻消失。
+   原因：退场组件在淡出期间已卸载、不再响应路由变化（它算出来的仍是旧 tab），
+   两条底栏这 160ms 里会各亮一项 —— 正是"选中态闪一下"。两条底栏位置完全相同，
+   把旧的那条瞬时隐藏，露出的就是新页那条（已是新的选中项），像素上没有位移。 */
+.route-tab-leave-active .tabbar {
+  opacity: 0;
+}
+
+/* 总图加载提示：浮在地图上，不占文档流。
+   原来它是一行流内文字，出现即把地图推下 30px，数据到了再收回去，
+   切到总图时末尾会看到地图"跳"一下。 */
+.map-loading {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(20, 40, 80, 0.14);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }

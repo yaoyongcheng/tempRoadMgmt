@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { emptyLaborForm, formFromApp, safetyIssue, step1Issue, step2Issue } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
-import { isPastDeadline, tomorrowISO } from '@/utils/time'
+import { tomorrowISO } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import OccupyForm from '@/components/form/OccupyForm.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -86,10 +86,6 @@ async function saveDraft(): Promise<void> {
 
 async function submit(): Promise<void> {
   if (!form.value || busy.value) return
-  if (!editingId.value && isPastDeadline()) {
-    ui.toast('今日申请已截止，请线下与场保部沟通')
-    return
-  }
   const next = editingId.value ? form.value : { ...form.value, date: tomorrowISO() }
   if (next.segments.length > 1) {
     ui.toast('一次只能选择一段路')
@@ -112,7 +108,7 @@ async function submit(): Promise<void> {
     ui.toast('已提交，等待场保部审批')
     router.replace(`/labor/app/${saved.id}`)
   } catch (error) {
-    // 后端会返回业务规则文案（截止、日期非次日、半占限制等）
+    // 后端会返回业务规则文案（日期非次日、半占限制等）
     ui.toast(messageOf(error, '提交失败，请稍后重试'))
   } finally {
     busy.value = false
@@ -140,7 +136,7 @@ async function submit(): Promise<void> {
       @pick="router.push('/labor/pick')"
     />
     <p v-if="ready" class="hint">
-      提交时间截止到当日 15:30；占道位置在地图上点选，冲突不阻断提交，由场保部在协调会上统一处理。
+      占道位置在地图上点选，冲突不阻断提交，由场保部在协调会上统一处理。
     </p>
 
     <template #action>

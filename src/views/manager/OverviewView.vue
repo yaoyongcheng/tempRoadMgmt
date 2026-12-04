@@ -394,7 +394,6 @@ async function share(): Promise<void> {
       {{ summary.full }} · 半占 {{ summary.half }} · 冲突 {{ summary.conflict }}
     </p>
     <p v-if="!periodReady" class="hint warn">结束时间要晚于开始时间</p>
-    <p v-else-if="loading" class="map-hint">正在加载总图…</p>
     <p v-else-if="loadError" class="hint warn">
       {{ loadError }}
       <button type="button" class="text-btn linkish" @click="loadOverview">重新加载</button>
@@ -411,6 +410,13 @@ async function share(): Promise<void> {
         @road-click="onRoadClick"
         @bubble-click="openRoadSheet"
       />
+
+      <!--
+        加载提示浮在地图上方，不占文档流。
+        原来它是摘要行下面的一行流内文字：出现时把地图整体推下 30px、数据到达后
+        再收回去 —— 从底栏切到总图时，末尾正好能看见地图"跳"一下。
+      -->
+      <p v-if="loading" class="map-hint map-loading" role="status">正在加载总图…</p>
     </div>
     <p v-if="badges.length" class="map-hint">
       角标数字是该路段的占道单数。点路段展开信息，再点气泡查看详情。

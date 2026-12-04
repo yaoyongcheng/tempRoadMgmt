@@ -18,9 +18,26 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="ui.updateReady && !dismissed" class="update-banner" role="status">
-    <span>新版本已就绪</span>
-    <button type="button" @click="applyUpdate">立即刷新</button>
-    <button type="button" class="close" aria-label="稍后再说" @click="dismissed = true">×</button>
-  </div>
+  <Transition name="banner">
+    <div v-if="ui.updateReady && !dismissed" class="update-banner" role="status">
+      <span>新版本已就绪</span>
+      <button type="button" @click="applyUpdate">立即刷新</button>
+      <button type="button" class="close" aria-label="稍后再说" @click="dismissed = true">×</button>
+    </div>
+  </Transition>
 </template>
+
+<style scoped>
+/* 提示条是绝对定位的，位移不会推动底栏；上浮 + 淡入与底部的弹层保持同一手感 */
+.banner-enter-active,
+.banner-leave-active {
+  transition: opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.banner-enter-from,
+.banner-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+</style>

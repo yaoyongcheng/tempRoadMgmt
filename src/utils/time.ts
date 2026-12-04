@@ -64,11 +64,6 @@ export function overlapMinutes(date: string, a0: string, a1: string, b0: string,
   return Math.max(0, (Math.min(ae, be) - Math.max(as, bs)) / 60000)
 }
 
-/** 当日 15:30 之后不再受理次日申请 */
-export function isPastDeadline(now = new Date()): boolean {
-  return now.getHours() > 15 || (now.getHours() === 15 && now.getMinutes() >= 30)
-}
-
 export function formatCnDate(input: Date | string): string {
   const d = typeof input === 'string' ? parseISODate(input) : input
   return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEK[d.getDay()]}`

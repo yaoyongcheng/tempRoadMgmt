@@ -3,6 +3,7 @@ import type { Role } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
+import { updatePageTransition } from '@/utils/pageTransition'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -13,6 +14,12 @@ declare module 'vue-router' {
     title?: string
     /** 底部标签栏归属 */
     tab?: 'home' | 'work' | 'map' | 'complaint' | 'mine'
+    /**
+     * 页面层级，决定转场方向：进入更深一层右滑进入，回到上一层右滑退出。
+     * 同层互切才看历史前进/后退（见 utils/pageTransition.ts）。
+     * 不能按 path 段数推算：「管理端编辑」与「审批详情」都是三段，但后者才是上一层。
+     */
+    depth?: number
   }
 }
 
@@ -21,7 +28,7 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     name: 'login',
     component: () => import('@/views/LoginView.vue'),
-    meta: { public: true, title: '登录' },
+    meta: { public: true, title: '登录', depth: 0 },
   },
 
   // ---------------- 劳务分包 ----------------
@@ -29,49 +36,49 @@ const routes: RouteRecordRaw[] = [
     path: '/labor',
     name: 'labor-home',
     component: () => import('@/views/labor/LaborHomeView.vue'),
-    meta: { role: 'LABOR', tab: 'home', title: '占道申请' },
+    meta: { role: 'LABOR', tab: 'home', title: '占道申请', depth: 1 },
   },
   {
     path: '/labor/new',
     name: 'labor-new',
     component: () => import('@/views/labor/LaborWizardView.vue'),
-    meta: { role: 'LABOR', title: '新建占道申请' },
+    meta: { role: 'LABOR', title: '新建占道申请', depth: 2 },
   },
   {
     path: '/labor/edit/:id',
     name: 'labor-edit',
     component: () => import('@/views/labor/LaborWizardView.vue'),
-    meta: { role: 'LABOR', title: '修改占道申请' },
+    meta: { role: 'LABOR', title: '修改占道申请', depth: 3 },
   },
   {
     path: '/labor/pick',
     name: 'labor-pick',
     component: () => import('@/views/labor/RoadPickView.vue'),
-    meta: { role: 'LABOR', title: '选择占道位置' },
+    meta: { role: 'LABOR', title: '选择占道位置', depth: 2 },
   },
   {
     path: '/labor/app/:id',
     name: 'labor-detail',
     component: () => import('@/views/labor/LaborDetailView.vue'),
-    meta: { role: 'LABOR', title: '申请详情' },
+    meta: { role: 'LABOR', title: '申请详情', depth: 2 },
   },
   {
     path: '/labor/complaints',
     name: 'labor-complaints',
     component: () => import('@/views/labor/ComplaintListView.vue'),
-    meta: { role: 'LABOR', tab: 'complaint', title: '现场投诉' },
+    meta: { role: 'LABOR', tab: 'complaint', title: '现场投诉', depth: 1 },
   },
   {
     path: '/labor/complaint/:id',
     name: 'labor-complaint-new',
     component: () => import('@/views/labor/ComplaintCreateView.vue'),
-    meta: { role: 'LABOR', title: '现场投诉' },
+    meta: { role: 'LABOR', title: '现场投诉', depth: 2 },
   },
   {
     path: '/labor/complaint-record/:id',
     name: 'labor-complaint-record',
     component: () => import('@/views/labor/ComplaintRecordView.vue'),
-    meta: { role: 'LABOR', title: '投诉详情' },
+    meta: { role: 'LABOR', title: '投诉详情', depth: 2 },
   },
 
   // ---------------- 项目管理人员 ----------------
@@ -79,43 +86,43 @@ const routes: RouteRecordRaw[] = [
     path: '/manager',
     name: 'manager-workbench',
     component: () => import('@/views/manager/WorkbenchView.vue'),
-    meta: { role: 'MANAGER', tab: 'work', title: '审批工作台' },
+    meta: { role: 'MANAGER', tab: 'work', title: '审批工作台', depth: 1 },
   },
   {
     path: '/manager/app/:id',
     name: 'manager-detail',
     component: () => import('@/views/manager/ManagerDetailView.vue'),
-    meta: { role: 'MANAGER', title: '审批详情' },
+    meta: { role: 'MANAGER', title: '审批详情', depth: 2 },
   },
   {
     path: '/manager/edit/:id',
     name: 'manager-edit',
     component: () => import('@/views/manager/ManagerEditView.vue'),
-    meta: { role: 'MANAGER', title: '编辑本单' },
+    meta: { role: 'MANAGER', title: '编辑本单', depth: 3 },
   },
   {
     path: '/manager/conflict/:featureId',
     name: 'manager-conflict',
     component: () => import('@/views/manager/ConflictView.vue'),
-    meta: { role: 'MANAGER', title: '冲突对比' },
+    meta: { role: 'MANAGER', title: '冲突对比', depth: 2 },
   },
   {
     path: '/manager/meeting',
     name: 'manager-meeting',
     component: () => import('@/views/manager/MeetingView.vue'),
-    meta: { role: 'MANAGER', title: '次日协调会' },
+    meta: { role: 'MANAGER', title: '次日协调会', depth: 2 },
   },
   {
     path: '/manager/complaints',
     name: 'manager-complaints',
     component: () => import('@/views/manager/ManagerComplaintsView.vue'),
-    meta: { role: 'MANAGER', tab: 'complaint', title: '投诉处理' },
+    meta: { role: 'MANAGER', tab: 'complaint', title: '投诉处理', depth: 1 },
   },
   {
     path: '/map',
     name: 'overview',
     component: () => import('@/views/manager/OverviewView.vue'),
-    meta: { role: 'MANAGER', tab: 'map', title: '占道总图' },
+    meta: { role: 'MANAGER', tab: 'map', title: '占道总图', depth: 1 },
   },
 
   // ---------------- 公共 ----------------
@@ -123,7 +130,7 @@ const routes: RouteRecordRaw[] = [
     path: '/mine',
     name: 'mine',
     component: () => import('@/views/MineView.vue'),
-    meta: { tab: 'mine', title: '我的' },
+    meta: { tab: 'mine', title: '我的', depth: 1 },
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
@@ -157,6 +164,8 @@ router.beforeEach(async (to) => {
   return true
 })
 
-router.afterEach((to) => {
+router.afterEach((to, from) => {
   document.title = to.meta.title ? `${to.meta.title} · 占道管理` : '水平交通临时占道综合管理系统'
+  // 先定转场方向，再让 RouterView 渲染：两件事同处一次任务，Vue 在微任务里统一绘制
+  updatePageTransition(to, from)
 })

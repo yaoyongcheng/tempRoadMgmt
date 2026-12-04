@@ -4,8 +4,7 @@ import { useRouter } from 'vue-router'
 import type { AppStatus } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
-import { useUiStore } from '@/stores/ui'
-import { formatCnDate, isPastDeadline, todayISO, tomorrowISO } from '@/utils/time'
+import { formatCnDate, todayISO, tomorrowISO } from '@/utils/time'
 import { roadNames } from '@/utils/format'
 import AppShell from '@/components/shell/AppShell.vue'
 import ApplyFields from '@/components/ui/ApplyFields.vue'
@@ -37,7 +36,6 @@ const DATE_FILTERS: { id: DateFilter; label: string }[] = [
 
 const map = useMapStore()
 const occupy = useOccupyStore()
-const ui = useUiStore()
 const router = useRouter()
 
 const tab = ref<TabId>('ALL')
@@ -51,7 +49,6 @@ const timer = window.setInterval(() => {
 }, 30_000)
 onBeforeUnmount(() => window.clearInterval(timer))
 
-const closed = computed(() => isPastDeadline(now.value))
 const filtering = computed(() => occupyFilter.value !== 'ALL' || dateFilter.value !== 'ALL')
 
 const mine = computed(() =>
@@ -95,10 +92,6 @@ const shown = computed(() => {
 })
 
 function openNew(): void {
-  if (closed.value) {
-    ui.toast('今日申请已截止，请线下与场保部沟通')
-    return
-  }
   router.push('/labor/new')
 }
 
@@ -198,13 +191,7 @@ function resetFilter(): void {
     </BottomSheet>
 
     <Teleport to="#app-frame">
-      <button
-        type="button"
-        :class="closed ? 'fab-apply is-disabled' : 'fab-apply'"
-        @click="openNew"
-      >
-        + 新建占道申请
-      </button>
+      <button type="button" class="fab-apply" @click="openNew">+ 新建占道申请</button>
     </Teleport>
   </AppShell>
 </template>
