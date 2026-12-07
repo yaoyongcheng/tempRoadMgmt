@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { MapFeature, MapGeneratorOutput } from '@/types'
+import type { MapFeature, MapGeneratorOutput, MapLabel } from '@/types'
 import { loadSiteMap } from '@/api/map'
 import { ApiError } from '@/api/http'
 
@@ -42,6 +42,14 @@ export const useMapStore = defineStore('map', () => {
     ),
   )
   const baseContent = computed(() => output.value.base.content)
+
+  /**
+   * 建筑名标签（后端算好的锚点 + 建筑尺寸）。
+   *
+   * 老快照没有这个字段时返回空数组，画布上就继续用底图里烘焙的那一层标签，
+   * 不会出现「一升级就一片空白」。
+   */
+  const labels = computed<MapLabel[]>(() => output.value.labels ?? [])
 
   /**
    * 视口坐标系以「底图 SVG 自带的 viewBox」为准。
@@ -100,6 +108,7 @@ export const useMapStore = defineStore('map', () => {
     output,
     features,
     roads,
+    labels,
     viewBox,
     baseContent,
     ready,

@@ -50,6 +50,8 @@ let resizeObserver: ResizeObserver | null = null
 const svgRef = ref<SVGSVGElement | null>(null)
 
 const tf = reactive({ x: 0, y: 0, s: 1 })
+/** 底图与要素两层共用同一个变换，保证图形与命中判定同源 */
+const mapTransform = computed(() => `translate(${tf.x}px, ${tf.y}px) scale(${tf.s})`)
 const dragging = ref(false)
 /** 视口像素尺寸，ResizeObserver 维护；缩放锚点与拖拽边界都以它为基准 */
 const viewportBox = reactive({ w: 320, h: 320 })
@@ -357,78 +359,215 @@ const sliceViews = computed(() =>
     .filter((item): item is NonNullable<typeof item> => Boolean(item)),
 )
 
-interface BubbleBox {
+/* ------------------------------ 建筑名标签 ------------------------------ *//**
+ * 建筑名用独立的 HTML 图层画（不是塞进 SVG）。
+ *
+ * 为什么要这么绕：底图里烘焙的那层文字会跟着容器一起放大（4 倍时一个厂房名糊满半屏、
+ * 还压住路）；而把文字放在 SVG 里再按 1/s 反向缩放，虽然位置对得上，但浏览器在
+ * 极小的 user unit 字号下排版，字距会被像素量化，缩放到 3~4 倍时字会悄悄变大 10% 以上。
+ *
+ * 现在的做法：标签层**完全不进缩放容器**，用屏幕坐标逐个定位（见 bldLabelStyle）。
+ * 字号就是 8px，父级没有任何 scale，浏览器每个档位都按这个字号重新栅格化，
+ * 放到最大也不会被整层拉伸插值，自然不虚。
+ *
+ * 位置每帧按 `tf` 现算，和底图的 CSS transform 同一批更新，所以平移缩放时不会滞后。
+ */
+const BLD_FONT_PX = 8
+
+/** 初始视图下 1 个 viewBox 单位 = 多少屏幕像素（不含缩放），排版只算这一份 */
+const unitPx = computed(() => {
+  const box = viewBoxSize.value
+  const w = viewportBox.w > 0 ? viewportBox.w : box.w
+  const h = viewportBox.h > 0 ? viewportBox.h : box.h
+  return Math.min(w / box.w, h / box.h) || 1
+})
+
+const bldLabels = computed(() => {
+  const k = unitPx.value
+  // 先按锚点铺一遍；相邻竖条厂房的名字会挤在同一行，再在「各自楼内」竖向错开
+  const list = map.labels.map((label, index) => ({
+    key: `${label.name}-${index}`,
+    name: label.name,
+    x: label.x,
+    /** 错开后的锚点（viewBox 单位） */
+    y: label.y,
+    /** 文字宽度（屏幕 px），排版避让按它算 */
+    w: bldTextWidth(label.name),
+    /** 允许上下的偏移上限：不越出楼体，最多 24px，错太开反而看不出属于哪栋 */
+    room: Math.max(0, Math.min(24, (label.h * k) / 2 - 4)),
+  }))
+
+  const placed: { x: number; y: number; w: number }[] = []
+  for (const item of list) {
+    const anchor = item.y * k
+    let y = anchor
+    for (let pass = 0; pass < 8; pass += 1) {
+      const hit = placed.find(
+        (other) =>
+          Math.abs(other.y - y) < BLD_FONT_PX + 2 &&
+          Math.abs(other.x - item.x * k) < (other.w + item.w) / 2 + 1,
+      )
+      if (!hit) break
+      const step = BLD_FONT_PX + 4
+      const dir = y >= hit.y ? 1 : -1
+      // 往「楼里有空」的方向挪；这一侧到头了就换另一侧
+      if (Math.abs(y + dir * step - anchor) <= item.room) {
+        y += dir * step
+      } else if (Math.abs(y - dir * step - anchor) <= item.room) {
+        y -= dir * step
+      } else {
+        break
+      }
+    }
+    placed.push({ x: item.x * k, y, w: item.w })
+    item.y = y / k
+  }
+  return list
+})
+
+/** 标签文字宽度（屏幕 px）：用 canvas 量真实字宽，避让判断才准 */
+let bldMeasure: CanvasRenderingContext2D | null | undefined
+
+function bldTextWidth(text: string): number {
+  if (bldMeasure === undefined) {
+    bldMeasure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  }
+  if (!bldMeasure) {
+    let sum = 0
+    for (const ch of text) sum += /[\u2e80-\u9fff\uff00-\uff60]/.test(ch) ? BLD_FONT_PX : BLD_FONT_PX * 0.56
+    return sum
+  }
+  bldMeasure.font = `500 ${BLD_FONT_PX}px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif`
+  return bldMeasure.measureText(text).width
+}
+
+/**
+ * 标签层的排版基准：底图按 viewBox 等比铺进容器后的比例与留边。
+ *
+ * 标签层是**屏幕坐标**的（不在缩放容器里），位置要按 `tf` 现算：
+ * 屏幕位置 = 平移 + 缩放 ×（留边 + 锚点 × 比例）。
+ */
+const bldBase = computed(() => {
+  const box = viewBoxSize.value
+  const k = unitPx.value
+  const w = viewportBox.w > 0 ? viewportBox.w : box.w
+  const h = viewportBox.h > 0 ? viewportBox.h : box.h
+  return { k, padX: (w - box.w * k) / 2, padY: (h - box.h * k) / 2 }
+})
+
+/**
+ * 路段角标：「1单」这类圆角标签，同样走屏幕坐标。
+ * 尺寸跟着地图放大（和原来一致），但文字按当前字号重新栅格化，放大不发虚。
+ */
+const badgeChips = computed(() => {
+  const { k, padX, padY } = bldBase.value
+  const scale = k * tf.s
+  return badgeViews.value.map((badge) => {
+    const w = badge.w * scale
+    const h = badge.h * scale
+    return {
+      key: badge.featureId,
+      text: badge.text,
+      color: badge.color,
+      left: tf.x + tf.s * (padX + badge.cx * k) - w / 2,
+      top: tf.y + tf.s * (padY + badge.cy * k) - h / 2,
+      w,
+      h,
+      radius: Math.max(4, 9 * unit.value * scale),
+      font: Math.max(9, 11 * unit.value * scale),
+    }
+  })
+})
+
+/** 标签屏幕坐标：字号恒为 BLD_FONT_PX，任何缩放档位都由浏览器按这个字号重新栅格化，不会发虚 */
+function bldLabelStyle(label: { x: number; y: number }): Record<string, string> {
+  const { k, padX, padY } = bldBase.value
+  return {
+    left: `${tf.x + tf.s * (padX + label.x * k)}px`,
+    top: `${tf.y + tf.s * (padY + label.y * k)}px`,
+    fontSize: `${BLD_FONT_PX}px`,
+  }
+}
+
+
+interface BubbleView {
   key: string
-  x: number
-  y: number
+  left: number
+  top: number
   w: number
   h: number
-  /** 缩放锚点（气泡底边中点）：放大时按 1/s 缩回屏幕尺寸，气泡始终贴着这条路 */
-  ax: number
-  ay: number
   title: string
   subtitle: string
   hint: string
   color: string
 }
 
-const bubbleBoxes = computed<BubbleBox[]>(() => {
-  const boxes: BubbleBox[] = []
+/**
+ * 信息气泡：一律按**屏幕坐标 + 固定像素尺寸**排版，交给 HTML 层渲染。
+ *
+ * 原来画在 SVG 里、按 1/s 反向缩放来保持大小：位置是对的，但整层被 CSS transform
+ * 放大后浏览器是拿旧位图铺开，放到最大框里的字就糊了。改成 HTML 之后字号是实打实的
+ * 像素，浏览器每个档位都重新排版栅格化，气泡大小不变、字也始终清楚。
+ */
+const bubbleViews = computed<BubbleView[]>(() => {
+  const { k, padX, padY } = bldBase.value
+  const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
+  const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  const list: BubbleView[] = []
   for (const bubble of props.bubbles) {
     const road = roads.value.find((item) => item.id === bubble.featureId)
     if (!road || road.geometry.kind !== 'polyline' || !bubble.lines.length) continue
     const mid = polylineMid(road.geometry.points)
+    const ax = tf.x + tf.s * (padX + mid[0] * k)
+    const ay = tf.y + tf.s * (padY + mid[1] * k)
     const first = bubble.lines[0]
     const vehicles = first.vehicles.length ? first.vehicles.join('/') : '无车辆'
     const more = bubble.lines.length > 1 ? ` 等${bubble.lines.length}单` : ''
     const title = `${first.unit}  ${first.occupy}  ${first.time}${more}`
     const subtitle = `${vehicles} · ${first.detail}`
-    const w = Math.min(250, Math.max(128, Math.max(title.length, subtitle.length) * 7.4 + 16))
-    const h = props.bubbleHint ? 44 : 32
-    const x = Math.min(Math.max(mid[0] - w / 2, 4), viewBoxSize.value.w - 4 - w)
-    const y = Math.min(Math.max(mid[1] - h - 10, 4), viewBoxSize.value.h - 4 - h)
-    boxes.push({
+    const w = Math.min(262, Math.max(138, Math.max(bubbleTextWidth(title, 10), bubbleTextWidth(subtitle, 9)) + 20))
+    // 高度按「行数 × 行高 + 上下内边距」定，和 CSS 里的字号行高对齐，免得文字被裁
+    const h = props.bubbleHint ? 52 : 38
+    list.push({
       key: bubble.featureId,
-      x,
-      y,
+      left: Math.min(Math.max(ax - w / 2, 4), Math.max(4, vw - 4 - w)),
+      top: Math.min(Math.max(ay - h - 12, 4), Math.max(4, vh - 4 - h)),
       w,
       h,
-      ax: x + w / 2,
-      ay: y + h,
       title,
       subtitle,
       hint: props.bubbleHint,
       color: ROAD_HEX[bubble.tone] || '#0F3D91',
     })
   }
-  // 简单避让：与已放好的气泡压住时先向下挪，贴到底边再往上挪，避免总图信息互相遮挡
-  const bottom = viewBoxSize.value.h - 4
-  for (let index = 0; index < boxes.length; index += 1) {
-    const box = boxes[index]
+  // 避让：两个气泡上下压住时先往下挪，贴到底边再往上挪
+  for (let index = 0; index < list.length; index += 1) {
+    const box = list[index]
     for (let pass = 0; pass < 12; pass += 1) {
-      const hit = boxes.slice(0, index).find((other) => overlapBox(other, box))
+      const hit = list.slice(0, index).find((other) => bubblesOverlap(other, box))
       if (!hit) break
-      const down = hit.y + hit.h + 4
-      box.y = down + box.h <= bottom ? down : Math.max(4, hit.y - box.h - 4)
+      const down = hit.top + hit.h + 4
+      box.top = down + box.h <= vh - 4 ? down : Math.max(4, hit.top - box.h - 4)
     }
-    box.y = Math.min(Math.max(box.y, 4), bottom - box.h)
+    box.top = Math.min(Math.max(box.top, 4), Math.max(4, vh - 4 - box.h))
   }
-  return boxes
+  return list
 })
 
-function overlapBox(a: BubbleBox, b: BubbleBox): boolean {
-  return a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2
+function bubblesOverlap(a: BubbleView, b: BubbleView): boolean {
+  return a.left < b.left + b.w + 2 && b.left < a.left + a.w + 2 && a.top < b.top + b.h + 2 && b.top < a.top + a.h + 2
 }
 
-/**
- * 气泡按「屏幕尺寸」显示：地图放大时按 1/s 反向缩放，锚在气泡底边中点。
- * 不这么做的话，2 倍放大后一个 193×44 的气泡会变成 434×99 像素，直接把整张卡片糊住，
- * 顺带把下面的道路全挡住、点什么都是它。底图文字和角标同理，但那些是背景信息，先不动。
- */
-function bubbleTransform(box: BubbleBox): string {
-  const k = 1 / tf.s
-  if (Math.abs(k - 1) < 0.001) return ''
-  return `translate(${box.ax} ${box.ay}) scale(${k}) translate(${-box.ax} ${-box.ay})`
+/** 气泡内文字宽度（像素）：按实际字号量，气泡宽度才不会被截断 */
+let bubbleMeasure: CanvasRenderingContext2D | null | undefined
+
+function bubbleTextWidth(text: string, px: number): number {
+  if (bubbleMeasure === undefined) {
+    bubbleMeasure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  }
+  if (!bubbleMeasure) return [...text].reduce((sum, ch) => sum + (/[\u2e80-\u9fff]/.test(ch) ? px : px * 0.56), 0)
+  bubbleMeasure.font = `500 ${px}px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif`
+  return bubbleMeasure.measureText(text).width
 }
 
 /* -------------------------------- 手势与视图 -------------------------------- */
@@ -604,14 +743,23 @@ function hitRoad(at: { x: number; y: number }): string | null {
   return best?.id ?? null
 }
 
-function hitBubble(at: { x: number; y: number }): string | null {
-  const s = tf.s
-  for (const box of bubbleBoxes.value) {
-    // 气泡渲染时按 1/s 缩小了，判定要把点换算回气泡自身坐标系再比
-    const px = box.ax + (at.x - box.ax) * s
-    const py = box.ay + (at.y - box.ay) * s
-    if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
-      return box.key
+/**
+ * 气泡命中：气泡已经是屏幕坐标了，直接拿指针位置和屏幕矩形比，
+ * 不用再把点换算回 viewBox（那样反而容易和渲染差一截）。
+ */
+function hitBubble(clientX: number, clientY: number): string | null {
+  const box = viewport.value?.getBoundingClientRect()
+  if (!box) return null
+  const px = clientX - box.left
+  const py = clientY - box.top
+  for (const bubble of bubbleViews.value) {
+    if (
+      px >= bubble.left &&
+      px <= bubble.left + bubble.w &&
+      py >= bubble.top &&
+      py <= bubble.top + bubble.h
+    ) {
+      return bubble.key
     }
   }
   return null
@@ -756,7 +904,7 @@ function onPointerUp(event: PointerEvent): void {
   const at = localPoint(event.clientX, event.clientY)
   if (!at) return
   // 气泡压在道路上方，先判气泡，避免点气泡被当成点路
-  const bubble = hitBubble(at)
+  const bubble = hitBubble(event.clientX, event.clientY)
   if (bubble) {
     gesture.lastTapHit = true
     if (event.pointerType !== 'mouse') guardGhostClick()
@@ -835,11 +983,30 @@ onBeforeUnmount(() => {
       @pointercancel="onPointerCancel"
       @wheel="onWheel"
     >
-      <div
-        class="map-transform"
-        :style="{ transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.s})` }"
-      >
-        <div class="map-canvas" v-html="map.baseContent" />
+      <div class="map-transform" :style="{ transform: mapTransform }">
+        <div
+          class="map-canvas"
+          :class="{ 'is-labeled': bldLabels.length > 0 }"
+          v-html="map.baseContent"
+        />
+      </div>
+
+      <!--
+        建筑名独立成层，且不在缩放容器里：字号是屏幕像素，缩放时只挪位置不缩放文字，
+        放到最大也是浏览器按 8px 重新排的字，不会像整层拉伸那样发虚。
+      -->
+      <div v-if="bldLabels.length" class="bld-layer">
+        <span
+          v-for="label in bldLabels"
+          :key="label.key"
+          class="bld-name"
+          :style="bldLabelStyle(label)"
+        >
+          {{ label.name }}
+        </span>
+      </div>
+
+      <div class="map-transform is-overlay" :style="{ transform: mapTransform }">
         <svg ref="svgRef" class="map-overlay" :viewBox="map.viewBox">
           <g>
             <template v-for="road in roadShapes" :key="road.id">
@@ -907,59 +1074,6 @@ onBeforeUnmount(() => {
             </text>
           </g>
 
-          <g v-for="badge in badgeViews" :key="`badge-${badge.featureId}`">
-            <rect
-              :x="badge.x"
-              :y="badge.y"
-              :width="badge.w"
-              :height="badge.h"
-              :rx="9 * unit"
-              fill="#fff"
-              :stroke="badge.color"
-              stroke-width="1.4"
-            />
-            <text
-              :x="badge.cx"
-              :y="badge.cy + 4 * unit"
-              text-anchor="middle"
-              :font-size="11 * unit"
-              font-weight="700"
-              :fill="badge.color"
-            >
-              {{ badge.text }}
-            </text>
-          </g>
-
-          <g v-for="box in bubbleBoxes" :key="`bubble-${box.key}`" :transform="bubbleTransform(box)">
-            <rect
-              :x="box.x"
-              :y="box.y"
-              :width="box.w"
-              :height="box.h"
-              rx="6"
-              fill="#fff"
-              :stroke="box.color"
-              stroke-width="1.2"
-            />
-            <text :x="box.x + 8" :y="box.y + 13" font-size="9" fill="#1C2836">
-              {{ box.title }}
-            </text>
-            <text :x="box.x + 8" :y="box.y + 25" font-size="8" fill="#3d4d66">
-              {{ box.subtitle }}
-            </text>
-            <text
-              v-if="box.hint"
-              :x="box.x + box.w - 8"
-              :y="box.y + 38"
-              text-anchor="end"
-              font-size="8"
-              :fill="box.color"
-            >
-              {{ box.hint }}
-            </text>
-          </g>
-
-
           <g
             v-for="feature in map.features.filter((f) => f.type === 'ENTRANCE' && f.geometry.kind === 'point')"
             :key="feature.id"
@@ -1001,6 +1115,49 @@ onBeforeUnmount(() => {
             </template>
           </g>
         </svg>
+      </div>
+
+      <!--
+        角标与信息气泡：屏幕坐标的 HTML 层，压在要素之上。
+        字按当前字号现排现栅格化，放大到最大也不会像整层拉伸那样发虚。
+      -->
+      <div v-if="badgeChips.length || bubbleViews.length" class="chip-layer">
+        <div
+          v-for="chip in badgeChips"
+          :key="`chip-${chip.key}`"
+          class="map-chip"
+          :style="{
+            left: `${chip.left}px`,
+            top: `${chip.top}px`,
+            width: `${chip.w}px`,
+            height: `${chip.h}px`,
+            borderRadius: `${chip.radius}px`,
+            borderColor: chip.color,
+            color: chip.color,
+            fontSize: `${chip.font}px`,
+          }"
+        >
+          {{ chip.text }}
+        </div>
+
+        <div
+          v-for="bubble in bubbleViews"
+          :key="`bubble-${bubble.key}`"
+          class="map-bubble"
+          :style="{
+            left: `${bubble.left}px`,
+            top: `${bubble.top}px`,
+            width: `${bubble.w}px`,
+            height: `${bubble.h}px`,
+            borderColor: bubble.color,
+          }"
+        >
+          <b class="bubble-title">{{ bubble.title }}</b>
+          <span class="bubble-sub">{{ bubble.subtitle }}</span>
+          <i v-if="bubble.hint" class="bubble-hint" :style="{ color: bubble.color }">
+            {{ bubble.hint }}
+          </i>
+        </div>
       </div>
 
       <div v-if="!map.ready" class="map-state">

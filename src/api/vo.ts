@@ -242,6 +242,8 @@ export interface SiteMapVO {
   updatedAt: string
   base: { kind: 'svg'; viewBox: string; content: string }
   features: unknown[]
+  /** 建筑名标签：锚点在建筑内部，画布按固定屏幕字号绘制 */
+  labels?: { name: string; x: number; y: number; w: number; h: number }[]
 }
 
 /** 地图资源快照概要（同步接口 / 状态查询） */

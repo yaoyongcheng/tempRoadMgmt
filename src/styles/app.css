@@ -378,6 +378,103 @@ select,
   pointer-events: none;
 }
 
+/* 建筑名由叠加层按「固定屏幕字号」重绘（放大不跟着变大、锚点不漂），
+   底图里烘焙的那一层只留给分享图片合成用，画布上要藏掉，否则会重影 */
+.map-canvas.is-labeled svg g.labels,
+.map-canvas.is-labeled svg .bld-label {
+  display: none;
+}
+
+/* 叠加层的建筑名跟底图标注一样不可选中，长按不出现蓝色选区 */
+.map-overlay text {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 角标 / 气泡层：屏幕坐标排版，压在道路要素之上，不参与指针事件（点击由画布统一判） */
+.chip-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.map-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1.4px solid;
+  border-radius: 9px;
+  background: #fff;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.map-bubble {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.2px solid;
+  border-radius: 6px;
+  background: #fff;
+  padding: 5px 9px;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  box-shadow: 0 1px 4px rgba(20, 40, 70, 0.12);
+}
+
+.map-bubble .bubble-title {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 13px;
+  color: #1c2836;
+  white-space: nowrap;
+}
+
+.map-bubble .bubble-sub {
+  display: block;
+  font-size: 9px;
+  line-height: 13px;
+  color: #3d4d66;
+  white-space: nowrap;
+}
+
+.map-bubble .bubble-hint {
+  display: block;
+  font-size: 9px;
+  font-style: normal;
+  line-height: 13px;
+  text-align: right;
+}
+
+/* 建筑名标签层：盖在底图之上、要素叠加层之下，纯展示、不吃指针事件。
+   这一层不在缩放容器里，标签位置由脚本按当前缩放算成屏幕坐标 */
+.bld-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* 字号是实打实的 CSS 像素，父级没有任何 scale，任何档位都按这个字号重新栅格化 */
+.bld-name {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: #3fa5c6;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
 /* 校验失败：滚动到对应字段后短暂高亮，比只弹 toast 更容易找到位置 */
 .field-flash {
   border-radius: 10px;

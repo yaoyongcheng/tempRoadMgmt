@@ -859,6 +859,10 @@ height:100%;
 transform-origin:0 0;
 position:relative;
 will-change:transform}
+/* 要素层与底图层叠在一起：中间夹着屏幕坐标的建筑名层，两层必须同尺寸同变换 */
+.map-transform.is-overlay{
+position:absolute;
+inset:0}
 .map-canvas,.map-canvas svg,.map-overlay{
 width:100%;
 height:100%;

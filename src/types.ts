@@ -71,6 +71,18 @@ export interface MapGeneratorOutput {
     content: string
   }
   features: MapFeature[]
+  /** 建筑名标签：锚点落在建筑内部，前端按固定屏幕字号绘制，缩放时不漂移 */
+  labels?: MapLabel[]
+}
+
+export interface MapLabel {
+  name: string
+  /** 锚点（viewBox 坐标） */
+  x: number
+  y: number
+  /** 建筑外接框宽高（viewBox 单位），用于判断排版空间 */
+  w: number
+  h: number
 }
 
 export interface OccupySegment {

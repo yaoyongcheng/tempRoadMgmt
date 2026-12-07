@@ -22,6 +22,7 @@ export async function loadSiteMap(): Promise<MapGeneratorOutput> {
       content: vo.base.content,
     },
     features: vo.features as MapFeature[],
+    labels: vo.labels ?? [],
   }
 }
 
