@@ -797,7 +797,7 @@ height:auto;
 overflow:visible;
 background:transparent}
 .overview-map .map-viewport{
-height:420px;
+height:326px;
 flex:none;
 border-radius:12px;
 background:#e4e9ef}
@@ -805,7 +805,7 @@ background:#e4e9ef}
 height:150px;
 margin:8px 0}
 .detail-map{
-height:480px;
+height:330px;
 margin:8px 0;
 border-radius:12px;
 overflow:hidden;
@@ -933,8 +933,10 @@ margin:0 0 8px}
 flex:1;
 min-height:0}
 .pick-page .map-stage{
-flex:1;
-height:auto;
+/* v6 底图是 400×323 的横图：按比例定高，避免 flex 撑满后上下露出大片空白 */
+flex:0 0 auto;
+aspect-ratio:400 / 323;
+max-height:72vh;
 min-height:0}
 .pick-page .seg-list{
 flex:none;

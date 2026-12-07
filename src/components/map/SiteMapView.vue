@@ -57,20 +57,18 @@ const gesture = { lastDist: 0, moved: false, startX: 0, startY: 0 }
 
 const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵']
 
-/** 底图上的道路名（位置与 site-base.svg 的图块对应） */
-const ROAD_NAMES: { title: string; x: number; y: number; rotate?: number }[] = [
-  { title: '4#危废库北路', x: 186, y: 26 },
-  { title: '4#危废库南路', x: 196, y: 134 },
-  { title: '5#动力站房北路', x: 308, y: 214 },
-  { title: '4#结构件库北路', x: 196, y: 324 },
-  { title: '4#电芯成品库南路', x: 128, y: 504 },
-  { title: '4#包膜车间西路', x: 22, y: 246, rotate: -90 },
-  { title: '4#动力电芯车间西路', x: 136, y: 200, rotate: -90 },
-  { title: '4#动力电芯车间东路', x: 276, y: 118, rotate: -90 },
-  { title: '5#储能电芯车间东路', x: 396, y: 250, rotate: -90 },
-]
-
 const roads = computed(() => map.roads)
+
+/** 当前视口尺寸：底图从设计稿 400×520 换成 v6 投影（400×323），不能再写死边界 */
+const viewBoxSize = computed(() => {
+  const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
+  const w = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+  const h = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 520
+  return { w, h }
+})
+
+/** 以设计稿 400×520 为基准的尺寸系数：v6 视口变矮后，线宽与字号要等比缩小才不会显得过粗 */
+const unit = computed(() => viewBoxSize.value.h / 520)
 
 function pointsOf(feature: MapFeature): string {
   if (feature.geometry.kind !== 'polyline') return ''
@@ -91,8 +89,8 @@ function toneStroke(id: string): { stroke: string; width: number } {
           ? ROAD_HEX.conflict
           : '#0F3D91'
         : '#8E9AAB'
-  const width = primary || conflict || picked || (tone && tone !== 'free') ? 11 : 7
-  return { stroke, width }
+  const base = primary || conflict || picked || (tone && tone !== 'free') ? 11 : 7
+  return { stroke, width: base * unit.value }
 }
 
 const roadShapes = computed(() =>
@@ -115,7 +113,6 @@ const roadShapes = computed(() =>
  */
 const pieceLabels = computed(() => {
   // 总图按颜色区分，只标点开的那条；其余页面整屏标方位后缀，但小地图只标选中的
-  const roomy = viewportH.value >= 300
   // 已经展开气泡的路段不再重复标名（气泡就压在上面）
   const withBubble = new Set(props.bubbles.map((item) => item.featureId))
   return roads.value
@@ -123,7 +120,7 @@ const pieceLabels = computed(() => {
       (road) =>
         road.geometry.kind === 'polyline' &&
         !withBubble.has(road.id) &&
-        (props.selectedIds.includes(road.id) || (!props.colorMap && roomy)),
+        props.selectedIds.includes(road.id),
     )
     .map((road) => {
       const geom = road.geometry
@@ -136,8 +133,8 @@ const pieceLabels = computed(() => {
       return {
         id: road.id,
         name: picked ? road.name : road.name.match(/(北段|中段|南段|西段|东段|下段)$/)?.[0] ?? road.name,
-        x: horizontal ? mid[0] : mid[0] + 16,
-        y: horizontal ? mid[1] - 16 : mid[1],
+        x: horizontal ? mid[0] : mid[0] + 16 * unit.value,
+        y: horizontal ? mid[1] - 16 * unit.value : mid[1],
         anchor: horizontal ? 'middle' : 'start',
       }
     })
@@ -148,7 +145,7 @@ const pieceLabels = computed(() => {
 function badgeWidth(text: string): number {
   let width = 0
   for (const ch of text) width += /[\u4e00-\u9fa5]/.test(ch) ? 11 : 6.6
-  return Math.max(26, width + 12)
+  return Math.max(26, width + 12) * unit.value
 }
 
 /** 路段角标：常态显示占道单数，不铺详细信息，避免密集时段互相压盖 */
@@ -159,15 +156,16 @@ const badgeViews = computed(() =>
       if (!road || road.geometry.kind !== 'polyline') return null
       const mid = polylineMid(road.geometry.points)
       const w = badgeWidth(badge.text)
-      const cx = Math.min(Math.max(mid[0], w / 2 + 4), 396 - w / 2)
-      const cy = Math.min(Math.max(mid[1] + 16, 14), 504)
+      const half = 9 * unit.value
+      const cx = Math.min(Math.max(mid[0], w / 2 + 4), viewBoxSize.value.w - 4 - w / 2)
+      const cy = Math.min(Math.max(mid[1] + 16 * unit.value, 14 * unit.value), viewBoxSize.value.h - 16 * unit.value)
       return {
         ...badge,
         color: badge.color || ROAD_HEX.conflict,
         x: cx - w / 2,
-        y: cy - 9,
+        y: cy - half,
         w,
-        h: 18,
+        h: 18 * unit.value,
         cx,
         cy,
       }
@@ -232,8 +230,8 @@ const bubbleBoxes = computed<BubbleBox[]>(() => {
     const subtitle = `${vehicles} · ${first.detail}`
     const w = Math.min(250, Math.max(128, Math.max(title.length, subtitle.length) * 7.4 + 16))
     const h = props.bubbleHint ? 44 : 32
-    const x = Math.min(Math.max(mid[0] - w / 2, 4), 396 - w)
-    const y = Math.min(Math.max(mid[1] - h - 10, 4), 516 - h)
+    const x = Math.min(Math.max(mid[0] - w / 2, 4), viewBoxSize.value.w - 4 - w)
+    const y = Math.min(Math.max(mid[1] - h - 10, 4), viewBoxSize.value.h - 4 - h)
     boxes.push({
       key: bubble.featureId,
       x,
@@ -426,7 +424,7 @@ onBeforeUnmount(() => {
                 :points="road.points"
                 fill="none"
                 stroke="#0F3D91"
-                :stroke-width="road.width + 6"
+                :stroke-width="road.width + 6 * unit"
                 stroke-linecap="round"
               />
               <polyline
@@ -444,8 +442,8 @@ onBeforeUnmount(() => {
               :points="dash.points"
               fill="none"
               :stroke="ROAD_HEX.conflict"
-              stroke-width="7"
-              stroke-dasharray="7 5"
+              :stroke-width="7 * unit"
+              :stroke-dasharray="`${7 * unit} ${5 * unit}`"
               stroke-linecap="round"
             />
           </g>
@@ -455,7 +453,7 @@ onBeforeUnmount(() => {
               :points="slice.points"
               fill="none"
               :stroke="slice.color"
-              stroke-width="12"
+              :stroke-width="12 * unit"
               stroke-linecap="round"
               :stroke-dasharray="slice.dash"
             />
@@ -466,7 +464,7 @@ onBeforeUnmount(() => {
               :x="label.x"
               :y="label.y"
               :text-anchor="label.anchor"
-              font-size="8"
+              :font-size="8 * unit"
               fill="#243044"
               stroke="#fff"
               stroke-width="2"
@@ -482,16 +480,16 @@ onBeforeUnmount(() => {
               :y="badge.y"
               :width="badge.w"
               :height="badge.h"
-              rx="9"
+              :rx="9 * unit"
               fill="#fff"
               :stroke="badge.color"
               stroke-width="1.4"
             />
             <text
               :x="badge.cx"
-              :y="badge.cy + 4"
+              :y="badge.cy + 4 * unit"
               text-anchor="middle"
-              font-size="11"
+              :font-size="11 * unit"
               font-weight="700"
               :fill="badge.color"
             >
@@ -528,22 +526,6 @@ onBeforeUnmount(() => {
             </text>
           </g>
 
-          <g v-for="label in ROAD_NAMES" :key="label.title">
-            <text
-              :x="label.x"
-              :y="label.y"
-              text-anchor="middle"
-              font-size="10"
-              font-weight="700"
-              fill="#243044"
-              stroke="#fff"
-              stroke-width="3"
-              paint-order="stroke"
-              :transform="label.rotate ? `rotate(${label.rotate} ${label.x} ${label.y})` : undefined"
-            >
-              {{ label.title }}
-            </text>
-          </g>
 
           <g
             v-for="feature in map.features.filter((f) => f.type === 'ENTRANCE' && f.geometry.kind === 'point')"

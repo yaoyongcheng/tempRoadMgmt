@@ -48,6 +48,7 @@ function mapVehicle(line: VehicleVO): { type: VehicleType; count: number; note?:
 function mapSegments(list: SegmentVO[] | undefined) {
   return (list ?? []).map((seg) => ({
     featureId: seg.featureId,
+    roadName: seg.roadName,
     rangeMode: seg.rangeMode || 'CUSTOM',
     startM: seg.startM,
     endM: seg.endM,

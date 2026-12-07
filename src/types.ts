@@ -75,6 +75,8 @@ export interface MapGeneratorOutput {
 
 export interface OccupySegment {
   featureId: string
+  /** 后端回传的路段名：源系统道路与本地旧表都能给出，避免地图里查不到时退化成 id */
+  roadName?: string
   rangeMode: 'ALL' | 'CUSTOM'
   startM: number
   endM: number

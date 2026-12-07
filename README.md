@@ -145,7 +145,11 @@ src/
 
 ## 地图数据
 
-底图与要素来自 `GET /api/map/site`：后端返回要素集合（道路折线、地块、出入口、里程属性 `length`）与底图 SVG 内容，前端在 `stores/map.ts` 里组装成 `MapGeneratorOutput`。仓储里已不再有 `src/data/*.json|svg`，换园区只改后端数据，前端零改动。道路名称标签在 `components/map/SiteMapView.vue#ROAD_NAMES` 维护，坐标固定 `viewBox="0 0 400 520"`。
+底图与要素来自 `GET /api/map/site`：后端返回要素集合（道路折线、地块、出入口、里程属性 `length`）与底图 SVG 内容，前端在 `stores/map.ts` 里组装成 `MapGeneratorOutput`。
+
+- **数据来源**：优先取「武汉楚能二期项目 v6」源系统的实时地图（后端用加密凭据登录源系统，投影成 SVG 后返回）；源系统不可用时回退后端 `site_map` / `road` 表里的设计稿底图，前端无感知。
+- **视口**：v6 底图是 `0 0 400 323` 的横图（不再是设计稿的 400×520），`SiteMapView` 从 `map.viewBox` 读取尺寸，线宽/字号按 `h/520` 等比缩放，命中与气泡边界也随视口变化，不再写死坐标。
+- **道路名**：底图由后端带出地块名，路段名只在选中时叠加显示（源系统有 40+ 条路，全量标注会糊成一片）；历史单据的路段名走接口返回的 `segment.roadName`，即便地图里已没有该几何也能正常显示。
 
 ## PWA
 

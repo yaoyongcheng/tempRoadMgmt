@@ -23,7 +23,7 @@ export function roadLengthM(feature: MapFeature | undefined): number {
 
 export function segmentText(seg: OccupySegment, features: MapFeature[]): string {
   const feature = features.find((item) => item.id === seg.featureId)
-  const name = feature?.name ?? `未知道路 ${seg.featureId}`
+  const name = seg.roadName || feature?.name || `未知道路 ${seg.featureId}`
   const len = Math.max(0, seg.endM - seg.startM)
   return `${name} ${chainage(seg.startM)}～${chainage(seg.endM)} 约 ${len}m`
 }
