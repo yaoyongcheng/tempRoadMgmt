@@ -26,10 +26,17 @@ export async function shareOverviewPng(input: {
         `<polyline points="${road.points.map((point) => point.join(',')).join(' ')}" fill="none" stroke="${road.color}" stroke-width="${road.wide ? 11 : 7}" stroke-linecap="round" />`,
     )
     .join('')
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1040" viewBox="0 0 400 520">${inner}${marks}</svg>`
+  // 视口宽高比从底图自带的 viewBox 读，v6 之后是 400×286（以前写死 400×520，
+  // 换版本后分享图会被拉长、厂区上下留一大片空）
+  const box = /viewBox="([^"]+)"/i.exec(input.baseSvg)?.[1] || '0 0 400 286'
+  const parts = box.trim().split(/[\s,]+/).map(Number)
+  const viewW = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+  const viewH = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 286
+  const width = 800
+  const mapH = Math.round((width * viewH) / viewW)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${mapH}" viewBox="${box}">${inner}${marks}</svg>`
   const mapImage = await loadSvg(svg)
 
-  const width = 800
   const lineH = 28
   const font = '18px "Microsoft YaHei", "PingFang SC", sans-serif'
   const canvas = document.createElement('canvas')
@@ -38,7 +45,7 @@ export async function shareOverviewPng(input: {
   if (!probe) throw new Error('canvas')
   probe.font = font
   const lines = wrapRows(input.rows, width - 48, probe)
-  const height = 72 + 1040 + 16 + lines.length * lineH + 24
+  const height = 72 + mapH + 16 + lines.length * lineH + 24
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('canvas')
@@ -47,11 +54,11 @@ export async function shareOverviewPng(input: {
   ctx.fillStyle = '#163a86'
   ctx.font = '28px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText(input.title, 24, 46)
-  ctx.drawImage(mapImage, 0, 64, 800, 1040)
+  ctx.drawImage(mapImage, 0, 64, width, mapH)
   ctx.fillStyle = '#1e2a44'
   ctx.font = font
   lines.forEach((line, index) => {
-    ctx.fillText(line, 24, 64 + 1040 + 28 + index * lineH)
+    ctx.fillText(line, 24, 64 + mapH + 28 + index * lineH)
   })
 
   const png = await new Promise<Blob>((resolve, reject) => {

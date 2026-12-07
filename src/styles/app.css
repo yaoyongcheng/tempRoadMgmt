@@ -196,6 +196,32 @@ select,
   background: #e4e9ef;
 }
 
+/* 源图预览：默认整幅缩略，点开后按 2.2 倍放进可滚动容器，手机上能拖着看细节 */
+.preview-stage {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #e4e9ef;
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+}
+
+.preview-stage.is-zoomed {
+  overflow: auto;
+  max-height: 52vh;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+}
+
+.preview-stage.is-zoomed .map-preview {
+  width: 220%;
+  max-width: none;
+  border-radius: 0;
+}
+
 /* 总图时段摘要 */
 .overview-meta b {
   color: var(--primary-deep);

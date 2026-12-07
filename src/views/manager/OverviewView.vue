@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { FormValue, MapFeature, RoadTone } from '@/types'
 import { ROAD_HEX } from '@/types'
@@ -71,6 +71,19 @@ const previewUrl = ref('')
 const previewBusy = ref(false)
 const previewSyncing = ref(false)
 const previewError = ref('')
+/** 源系统截图是 2310×1130 的大图，塞进 440 宽弹层根本看不清，点一下按 2.2 倍放大后再拖动看 */
+const previewZoom = ref(false)
+/** 放大后把视觉中心挪到图中间，省得用户先看到一片空白再自己拖 */
+const previewStage = ref<HTMLElement | null>(null)
+
+watch(previewZoom, async (on) => {
+  if (!on) return
+  await nextTick()
+  const box = previewStage.value
+  if (!box) return
+  box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2
+  box.scrollTop = (box.scrollHeight - box.clientHeight) / 2
+})
 
 async function openPreview(): Promise<void> {
   previewOpen.value = true
@@ -108,6 +121,7 @@ async function resyncMap(): Promise<void> {
 
 function closePreview(): void {
   previewOpen.value = false
+  previewZoom.value = false
 }
 
 onBeforeUnmount(() => {
@@ -172,6 +186,9 @@ const badges = computed(() =>
     color: ROAD_HEX[bubble.tone] || '#0F3D91',
   })),
 )
+
+/** 进图自动对焦到当前时段有占道的路段，没有占道时组件会退回全景 */
+const focusRoadIds = computed(() => badges.value.map((badge) => badge.featureId))
 
 const road = computed(() => (roadId.value ? map.feature(roadId.value) : undefined))
 const onRoad = computed(() => {
@@ -454,6 +471,7 @@ async function share(): Promise<void> {
       <SiteMapView
         :color-map="colors"
         :badges="badges"
+        :focus-ids="focusRoadIds"
         :bubbles="activeBubbles"
         bubble-hint="查看详情 ›"
         :selected-ids="roadId ? [roadId] : []"
@@ -508,7 +526,21 @@ async function share(): Promise<void> {
     <BottomSheet :open="previewOpen" title="源系统地图预览" @close="closePreview">
       <p v-if="previewBusy" class="hint">正在加载预览图…</p>
       <p v-else-if="previewError" class="hint warn">{{ previewError }}</p>
-      <img v-else-if="previewUrl" class="map-preview" :src="previewUrl" alt="源系统地图预览截图" />
+      <template v-else-if="previewUrl">
+        <button
+          type="button"
+          ref="previewStage"
+          class="preview-stage"
+          :class="{ 'is-zoomed': previewZoom }"
+          :aria-label="previewZoom ? '缩小预览图' : '放大预览图'"
+          @click="previewZoom = !previewZoom"
+        >
+          <img class="map-preview" :src="previewUrl" alt="源系统地图预览截图" />
+        </button>
+        <p class="hint">
+          {{ previewZoom ? '放大后可按住拖动查看细节，再点一下恢复。' : '点图片可放大查看细节。' }}
+        </p>
+      </template>
       <p class="hint">
         这是源系统地图编辑器的截图，仅作对照；页面上的着色、气泡与点选仍基于矢量投影，两者视野不完全一致。
       </p>
