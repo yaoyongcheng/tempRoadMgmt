@@ -20,6 +20,20 @@ const props = withDefaults(
 
 const emit = defineEmits<{ close: [] }>()
 
+/**
+ * 弹层多半是在 pointerup 里被打开的（点地图路段/气泡），紧接着浏览器还会补发一次
+ * click，落点正好在刚铺开的遮罩上，会立刻触发「点空白关闭」——手机上看着就是
+ * 「点了一下，弹层闪一下就没了」。刚打开的一小段时间内忽略遮罩点击，把这次
+ * 穿透点击吃掉即可。这里不依赖调用方，任何从指针事件里打开弹层的地方都受益。
+ */
+const OPEN_GUARD_MS = 350
+let openedAt = 0
+
+function onMaskClick(): void {
+  if (performance.now() - openedAt < OPEN_GUARD_MS) return
+  emit('close')
+}
+
 function onKey(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
 }
@@ -27,8 +41,12 @@ function onKey(event: KeyboardEvent): void {
 watch(
   () => props.open,
   (open) => {
-    if (open) window.addEventListener('keydown', onKey)
-    else window.removeEventListener('keydown', onKey)
+    if (open) {
+      openedAt = performance.now()
+      window.addEventListener('keydown', onKey)
+    } else {
+      window.removeEventListener('keydown', onKey)
+    }
   },
   { immediate: true },
 )
@@ -39,7 +57,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <template>
   <Teleport to="#app-frame">
     <Transition name="sheet">
-      <div v-if="open" class="mask" @click.self="emit('close')">
+      <div v-if="open" class="mask" @click.self="onMaskClick">
         <div class="sheet" role="dialog" aria-modal="true" :aria-label="title">
           <div class="sheet-hd">
             <b>{{ title }}</b>

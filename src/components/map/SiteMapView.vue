@@ -62,9 +62,23 @@ const gesture = {
   moved: false,
   startX: 0,
   startY: 0,
+  pointerType: 'mouse',
   lastTapAt: 0,
   lastTapX: 0,
   lastTapY: 0,
+  /** 上一次抬起是否命中了路段/气泡：命中后不把第二次点击当成双击缩放 */
+  lastTapHit: false,
+}
+
+/**
+ * 手指按下的抖动容忍半径（px）。
+ *
+ * 原来统一用「曼哈顿距离 > 8」判成拖拽，手机上按得再稳也会带 5~10px 抖动，
+ * 于是很多点击被当成拖动吞掉——表现就是「点道路没反应」。按欧氏距离放宽，
+ * 触摸/手写笔 12px，鼠标 6px。
+ */
+function tapSlop(): number {
+  return gesture.pointerType === 'mouse' ? 6 : 12
 }
 const velocity = { x: 0, y: 0 }
 
@@ -73,12 +87,16 @@ const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵']
 const roads = computed(() => map.roads)
 
 /** 当前视口尺寸：底图由后端按 1.4 取景输出（400×286），这里只读不写死，换版本也不怕 */
-const viewBoxSize = computed(() => {
+const viewBoxValue = computed(() => {
   const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
+  const x = Number.isFinite(parts[0]) ? parts[0] : 0
+  const y = Number.isFinite(parts[1]) ? parts[1] : 0
   const w = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
   const h = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 520
-  return { w, h }
+  return { x, y, w, h }
 })
+
+const viewBoxSize = computed(() => ({ w: viewBoxValue.value.w, h: viewBoxValue.value.h }))
 
 /** 视口尺寸比：底图统一按 400 宽设计，字号 / 角标都以此换算，屏幕越大字越清楚 */
 const unit = computed(() => viewBoxSize.value.w / 400)
@@ -345,6 +363,9 @@ interface BubbleBox {
   y: number
   w: number
   h: number
+  /** 缩放锚点（气泡底边中点）：放大时按 1/s 缩回屏幕尺寸，气泡始终贴着这条路 */
+  ax: number
+  ay: number
   title: string
   subtitle: string
   hint: string
@@ -372,6 +393,8 @@ const bubbleBoxes = computed<BubbleBox[]>(() => {
       y,
       w,
       h,
+      ax: x + w / 2,
+      ay: y + h,
       title,
       subtitle,
       hint: props.bubbleHint,
@@ -395,6 +418,17 @@ const bubbleBoxes = computed<BubbleBox[]>(() => {
 
 function overlapBox(a: BubbleBox, b: BubbleBox): boolean {
   return a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2
+}
+
+/**
+ * 气泡按「屏幕尺寸」显示：地图放大时按 1/s 反向缩放，锚在气泡底边中点。
+ * 不这么做的话，2 倍放大后一个 193×44 的气泡会变成 434×99 像素，直接把整张卡片糊住，
+ * 顺带把下面的道路全挡住、点什么都是它。底图文字和角标同理，但那些是背景信息，先不动。
+ */
+function bubbleTransform(box: BubbleBox): string {
+  const k = 1 / tf.s
+  if (Math.abs(k - 1) < 0.001) return ''
+  return `translate(${box.ax} ${box.ay}) scale(${k}) translate(${-box.ax} ${-box.ay})`
 }
 
 /* -------------------------------- 手势与视图 -------------------------------- */
@@ -520,23 +554,48 @@ function onZoomClick(factor: number, event: MouseEvent): void {
   zoomBy(factor)
 }
 
-/** 屏幕坐标 → 地图 viewBox 坐标（缩放平移都在父元素上，这里换算回 SVG 内部） */
+/**
+ * 屏幕坐标 → 地图 viewBox 坐标。
+ *
+ * 这里不能再用 `getScreenCTM()`：地图的缩放平移是加在父元素 `.map-transform`
+ * 上的 CSS transform，部分移动端内核（iOS Safari / 各家 WebView）计算
+ * `getScreenCTM` 时不会把祖先生效的 CSS transform 算进去，1 倍时正好蒙对，
+ * 一放大就整体偏移，表现为「放大后点路没反应」。
+ *
+ * 改用 `getBoundingClientRect()`：它一定包含所有祖先的 CSS transform，
+ * 再按 preserveAspectRatio="xMidYMid meet"（默认值）把 viewBox 等比铺进去，
+ * 各家浏览器结果一致。viewBox 自带 x/y 偏移时也一并算上。
+ */
 function localPoint(clientX: number, clientY: number): { x: number; y: number } | null {
   const svg = svgRef.value
   if (!svg) return null
-  const point = svg.createSVGPoint()
-  point.x = clientX
-  point.y = clientY
-  const ctm = svg.getScreenCTM()
-  if (!ctm) return null
-  const local = point.matrixTransform(ctm.inverse())
-  return { x: local.x, y: local.y }
+  const rect = svg.getBoundingClientRect()
+  if (!rect.width || !rect.height) return null
+  const box = viewBoxValue.value
+  // meet：整段 viewBox 必须装进元素，取较小的缩放比，剩余部分居中留边
+  const k = Math.min(rect.width / box.w, rect.height / box.h)
+  const padX = (rect.width - box.w * k) / 2
+  const padY = (rect.height - box.h * k) / 2
+  return {
+    x: box.x + (clientX - rect.left - padX) / k,
+    y: box.y + (clientY - rect.top - padY) / k,
+  }
+}
+
+/** 当前 1 个 viewBox 单位等于多少屏幕像素（含 CSS 缩放），命中半径按它折算 */
+function pxPerUnit(): number {
+  const svg = svgRef.value
+  const rect = svg?.getBoundingClientRect()
+  if (!rect || !rect.width) return unit.value
+  return Math.min(rect.width / viewBoxValue.value.w, rect.height / viewBoxValue.value.h)
 }
 
 function hitRoad(at: { x: number; y: number }): string | null {
   let best: { id: string; dist: number } | null = null
-  // 命中半径按当前缩放折算：屏幕上始终约 18px，放大后不会一点就选中一大片
-  const tolerance = 18 / tf.s
+  // 命中半径按当前实际缩放折算成屏幕像素：手指比鼠标粗，容差给宽一点，
+  // 让「点在路边上」也能选中；放大后按比例缩回，不会一点就选中一大片
+  const screenPx = gesture.pointerType === 'mouse' ? 16 : 24
+  const tolerance = screenPx / Math.max(pxPerUnit(), 0.01)
   for (const road of roads.value) {
     if (road.geometry.kind !== 'polyline') continue
     const dist = distanceToPolyline([at.x, at.y], road.geometry.points)
@@ -546,8 +605,12 @@ function hitRoad(at: { x: number; y: number }): string | null {
 }
 
 function hitBubble(at: { x: number; y: number }): string | null {
+  const s = tf.s
   for (const box of bubbleBoxes.value) {
-    if (at.x >= box.x && at.x <= box.x + box.w && at.y >= box.y && at.y <= box.y + box.h) {
+    // 气泡渲染时按 1/s 缩小了，判定要把点换算回气泡自身坐标系再比
+    const px = box.ax + (at.x - box.ax) * s
+    const py = box.ay + (at.y - box.ay) * s
+    if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
       return box.key
     }
   }
@@ -565,6 +628,7 @@ function onPointerDown(event: PointerEvent): void {
   }
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   gesture.rect = host.getBoundingClientRect()
+  gesture.pointerType = event.pointerType || 'mouse'
   if (pointers.size === 1) {
     gesture.moved = false
     gesture.startX = event.clientX
@@ -587,8 +651,7 @@ function onPointerMove(event: PointerEvent): void {
   if (!prev) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (
-    Math.abs(event.clientX - gesture.startX) + Math.abs(event.clientY - gesture.startY) >
-    8
+    Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) > tapSlop()
   ) {
     gesture.moved = true
   }
@@ -623,6 +686,38 @@ function onPointerMove(event: PointerEvent): void {
   }
 }
 
+/**
+ * 触摸抬起后浏览器还会补发一次 click（点击穿透）。如果这次 click 落在刚刚弹出的
+ * 弹层遮罩上，遮罩的「点空白关闭」会立刻把弹层关掉 —— 手机上表现为「点了道路，
+ * 信息一闪就没了」甚至「完全没反应」。这里在捕获阶段吞掉紧跟点击的那一次 click。
+ */
+let ghostClickUntil = 0
+let ghostTimer = 0
+
+function swallowGhostClick(event: MouseEvent): void {
+  if (performance.now() > ghostClickUntil) {
+    releaseGhostClick()
+    return
+  }
+  ghostClickUntil = 0
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function releaseGhostClick(): void {
+  document.removeEventListener('click', swallowGhostClick, true)
+  window.clearTimeout(ghostTimer)
+  ghostTimer = 0
+  ghostClickUntil = 0
+}
+
+function guardGhostClick(): void {
+  ghostClickUntil = performance.now() + 320
+  document.addEventListener('click', swallowGhostClick, true)
+  window.clearTimeout(ghostTimer)
+  ghostTimer = window.setTimeout(releaseGhostClick, 360)
+}
+
 function onPointerUp(event: PointerEvent): void {
   pointers.delete(event.pointerId)
   if (pointers.size < 2) {
@@ -631,13 +726,19 @@ function onPointerUp(event: PointerEvent): void {
   }
   if (pointers.size > 0) return
   dragging.value = false
+  // 抬起时再量一次位移：移动事件丢了也能兜住，避免把手抖当成拖拽
+  if (Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) > tapSlop()) {
+    gesture.moved = true
+  }
   if (gesture.moved) {
     if (props.interactive) startInertia()
     return
   }
   const box = gesture.rect
   const now = performance.now()
+  // 上一次点击已经选中了路段/气泡时，这次点击是要「打开信息」，不是双击缩放
   const doubleTap =
+    !gesture.lastTapHit &&
     now - gesture.lastTapAt < 320 &&
     Math.hypot(event.clientX - gesture.lastTapX, event.clientY - gesture.lastTapY) < 24
   if (doubleTap && box && props.interactive) {
@@ -657,11 +758,17 @@ function onPointerUp(event: PointerEvent): void {
   // 气泡压在道路上方，先判气泡，避免点气泡被当成点路
   const bubble = hitBubble(at)
   if (bubble) {
+    gesture.lastTapHit = true
+    if (event.pointerType !== 'mouse') guardGhostClick()
     emit('bubbleClick', bubble)
     return
   }
   const id = hitRoad(at)
-  if (id) emit('roadClick', id)
+  gesture.lastTapHit = Boolean(id)
+  if (id) {
+    if (event.pointerType !== 'mouse') guardGhostClick()
+    emit('roadClick', id)
+  }
 }
 
 function onPointerCancel(event: PointerEvent): void {
@@ -710,6 +817,7 @@ onBeforeUnmount(() => {
   resizeObserver = null
   stopInertia()
   stopHold()
+  releaseGhostClick()
   pointers.clear()
 })
 </script>
@@ -822,7 +930,7 @@ onBeforeUnmount(() => {
             </text>
           </g>
 
-          <g v-for="box in bubbleBoxes" :key="`bubble-${box.key}`">
+          <g v-for="box in bubbleBoxes" :key="`bubble-${box.key}`" :transform="bubbleTransform(box)">
             <rect
               :x="box.x"
               :y="box.y"
