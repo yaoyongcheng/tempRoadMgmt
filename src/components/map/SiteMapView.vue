@@ -214,28 +214,31 @@ function badgeWidth(text: string): number {
   return Math.max(26, width + 12) * unit.value
 }
 
-/** 路段中点的法线方向：角标沿法线偏出去，南北走向的路才不会把角标压在自己端点上 */
-function normalAt(points: [number, number][]): [number, number] {
+/** 路段中点的切线 / 法线方向（单位向量）：角标沿法线偏出去，南北走向的路才不会压在路端上 */
+function tangentAt(points: [number, number][]): [number, number] {
   const before = pointAlong(points, 0.48)
   const after = pointAlong(points, 0.52)
   const dx = after[0] - before[0]
   const dy = after[1] - before[1]
   const len = Math.hypot(dx, dy)
   if (len < 1e-6) return [0, 1]
-  return [-dy / len, dx / len]
+  return [dx / len, dy / len]
 }
 
 /** 路段角标：常态显示占道单数，不铺详细信息，避免密集时段互相压盖 */
-const badgeViews = computed(() =>
-  props.badges
+const badgeViews = computed(() => {
+  const list = props.badges
     .map((badge) => {
       const road = roads.value.find((item) => item.id === badge.featureId)
       if (!road || road.geometry.kind !== 'polyline') return null
       const mid = polylineMid(road.geometry.points)
       const w = badgeWidth(badge.text)
-      const half = 9 * unit.value
-      const off = 15 * unit.value
-      const [nx, ny] = normalAt(road.geometry.points)
+      const h = 18 * unit.value
+      // 角标本身比路宽得多，偏移量要和角标宽度挂钩，才不会压在路面上
+      const off = Math.max(15 * unit.value, w / 2 + 3 * unit.value)
+      const [tx, ty] = tangentAt(road.geometry.points)
+      const nx = -ty
+      const ny = tx
       const margin = (x: number, y: number): number =>
         Math.min(
           x - (w / 2 + 4),
@@ -248,27 +251,54 @@ const badgeViews = computed(() =>
         x: mid[0] + nx * off * sign,
         y: mid[1] + ny * off * sign,
       }))
-      const spot = spots[0].x === spots[1].x && spots[0].y === spots[1].y
-        ? spots[0]
-        : spots.sort((a, b) => margin(b.x, b.y) - margin(a.x, a.y))[0]
+      const spot = spots.sort((a, b) => margin(b.x, b.y) - margin(a.x, a.y))[0]
       const cx = Math.min(Math.max(spot.x, w / 2 + 4), viewBoxSize.value.w - 4 - w / 2)
-      const cy = Math.min(
-        Math.max(spot.y, 14 * unit.value),
-        viewBoxSize.value.h - 16 * unit.value,
-      )
+      const cy = Math.min(Math.max(spot.y, 14 * unit.value), viewBoxSize.value.h - 16 * unit.value)
       return {
         ...badge,
         color: badge.color || ROAD_HEX.conflict,
-        x: cx - w / 2,
-        y: cy - half,
         w,
-        h: 18 * unit.value,
+        h,
         cx,
         cy,
+        tx,
+        ty,
       }
     })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item)),
-)
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+
+  // 相邻路段并列时角标会叠在一起（旋转后南北向的路都排成一列），
+  // 沿道路方向上下错开一格，直到不再压住已放好的角标
+  const placed: { cx: number; cy: number; w: number; h: number }[] = []
+  for (const box of list) {
+    for (let pass = 0; pass < 8; pass += 1) {
+      const hit = placed.find(
+        (other) =>
+          Math.abs(other.cx - box.cx) < (other.w + box.w) / 2 + 2 &&
+          Math.abs(other.cy - box.cy) < (other.h + box.h) / 2 + 2,
+      )
+      if (!hit) break
+      // 竖向错开一格：竖排道路上角标本来就在路的左右两侧，上下挪动不会压住路面
+      const step = hit.cy <= box.cy ? box.h + 2 : -(box.h + 2)
+      const nextY = box.cy + step
+      box.cy = Math.min(Math.max(nextY, 14 * unit.value), viewBoxSize.value.h - 16 * unit.value)
+      if (box.cy === nextY) break
+    }
+    placed.push({ cx: box.cx, cy: box.cy, w: box.w, h: box.h })
+  }
+
+  return list.map((box) => ({
+    featureId: box.featureId,
+    text: box.text,
+    color: box.color,
+    w: box.w,
+    h: box.h,
+    cx: box.cx,
+    cy: box.cy,
+    x: box.cx - box.w / 2,
+    y: box.cy - box.h / 2,
+  }))
+})
 
 const dashedViews = computed(() => {
   if (!props.showDashed) return []
