@@ -39,7 +39,12 @@ export function roadFeatures(map: MapGeneratorOutput): MapFeature[] {
  */
 export async function loadMapPicture(cacheKey = ''): Promise<string> {
   const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : ''
-  const response = await fetch(`${API_BASE}/map/picture${query}`, { headers: { ...authHeader() } })
+  // 源系统会原地覆盖同一张预览图（picture id 不变、文件名按截图时间变），
+  // 必须禁用 HTTP 缓存，否则重新同步后拿到的还是上一次的截图
+  const response = await fetch(`${API_BASE}/map/picture${query}`, {
+    headers: { ...authHeader() },
+    cache: 'no-store',
+  })
   if (!response.ok) {
     throw new ApiError(
       response.status === 404 ? '还没有同步源系统地图预览图' : '预览图加载失败',
@@ -57,4 +62,9 @@ export async function loadMapPicture(cacheKey = ''): Promise<string> {
  */
 export async function syncMapSnapshot(): Promise<MapSnapshotVO> {
   return request<MapSnapshotVO>('/map/snapshot/sync', { method: 'POST', timeout: 120_000 })
+}
+
+/** 当前快照概要：版本、要素数量、同步时间、预览图名，用来在弹层里标明「这份图是什么时候同步的」。 */
+export async function loadMapSnapshot(): Promise<MapSnapshotVO> {
+  return request<MapSnapshotVO>('/map/snapshot')
 }

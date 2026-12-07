@@ -222,6 +222,21 @@ select,
   border-radius: 0;
 }
 
+/* 快照概要：版本 / 道路 / 地块 / 点位 + 同步时刻，两边对齐排 */
+.snapshot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  justify-content: space-between;
+  margin: 2px 0 8px;
+  font-size: 12px;
+  color: var(--muted, #6b7686);
+}
+
+.snapshot-meta span:last-child {
+  color: var(--primary-deep, #163a86);
+}
+
 /* 总图时段摘要 */
 .overview-meta b {
   color: var(--primary-deep);

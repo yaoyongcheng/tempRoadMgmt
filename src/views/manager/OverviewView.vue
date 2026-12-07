@@ -8,10 +8,10 @@ import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
-import { loadMapPicture, syncMapSnapshot } from '@/api/map'
+import { loadMapPicture, loadMapSnapshot, syncMapSnapshot } from '@/api/map'
 import { mapOverviewApplication } from '@/api/mappers'
 import { fetchOverview } from '@/api/service'
-import type { OverviewVO } from '@/api/vo'
+import type { MapSnapshotVO, OverviewVO } from '@/api/vo'
 import { detectFormConflicts } from '@/utils/conflict'
 import { formatCnDate, parseISODate, timeOptions, toMinutes, tomorrowISO } from '@/utils/time'
 import { occupyText, roadLengthM } from '@/utils/format'
@@ -73,8 +73,30 @@ const previewSyncing = ref(false)
 const previewError = ref('')
 /** 源系统截图是 2310×1130 的大图，塞进 440 宽弹层根本看不清，点一下按 2.2 倍放大后再拖动看 */
 const previewZoom = ref(false)
+/** 当前快照概要：给弹层标明版本、要素数量与同步时刻，避免「点了同步但看不出变了什么」 */
+const snapshotInfo = ref<MapSnapshotVO | null>(null)
 /** 放大后把视觉中心挪到图中间，省得用户先看到一片空白再自己拖 */
 const previewStage = ref<HTMLElement | null>(null)
+
+/** 快照同步时间：只到分钟，够判断新旧 */
+const syncedAtText = computed(() => {
+  const at = snapshotInfo.value?.fetchedAt
+  if (!at) return ''
+  const text = at.replace('T', ' ')
+  return text.slice(0, 16)
+})
+
+const snapshotMetaText = computed(() => {
+  const info = snapshotInfo.value
+  if (!info) return ''
+  const parts = [
+    info.versionName || `v${info.versionId}`,
+    `${info.roadCount} 条道路`,
+    `${info.polygonCount} 个地块`,
+    `${info.pointCount} 个点位`,
+  ]
+  return parts.join(' · ')
+})
 
 watch(previewZoom, async (on) => {
   if (!on) return
@@ -87,11 +109,17 @@ watch(previewZoom, async (on) => {
 
 async function openPreview(): Promise<void> {
   previewOpen.value = true
-  if (previewUrl.value || previewBusy.value) return
+  if (previewBusy.value) return
   previewError.value = ''
   previewBusy.value = true
   try {
-    previewUrl.value = await loadMapPicture(map.output.updatedAt)
+    // 每次打开都读一下快照概要，版本 / 要素数 / 同步时间跟着后端走
+    const [info, url] = await Promise.all([
+      loadMapSnapshot().catch(() => null),
+      previewUrl.value ? Promise.resolve(previewUrl.value) : loadMapPicture(map.output.updatedAt),
+    ])
+    if (info) snapshotInfo.value = info
+    previewUrl.value = url
   } catch (err) {
     previewError.value = err instanceof ApiError ? err.message : '预览图加载失败'
   } finally {
@@ -106,10 +134,14 @@ async function resyncMap(): Promise<void> {
   previewError.value = ''
   try {
     const info = await syncMapSnapshot()
+    snapshotInfo.value = info
     if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
     previewUrl.value = ''
-    previewUrl.value = await loadMapPicture(String(info.id))
-    ui.toast(`已同步 ${info.versionName} · ${info.roadCount} 条道路 · ${info.polygonCount} 个地块`)
+    // 源系统原地覆盖同一张图，缓存键带上「快照号 + 截图文件名」，换图必然重新拉
+    previewUrl.value = await loadMapPicture(`${info.id}-${info.pictureName || ''}`)
+    ui.toast(
+      `已同步 ${info.versionName} · ${info.roadCount} 条道路 · ${info.polygonCount} 个地块 · ${info.pointCount} 个点位`,
+    )
     await map.load(true)
     await loadOverview()
   } catch (err) {
@@ -537,6 +569,10 @@ async function share(): Promise<void> {
           {{ previewZoom ? '放大后可按住拖动查看细节，再点一下恢复。' : '点图片可放大查看细节。' }}
         </p>
       </template>
+      <p v-if="snapshotInfo" class="snapshot-meta">
+        <span>{{ snapshotMetaText }}</span>
+        <span v-if="syncedAtText">同步于 {{ syncedAtText }}</span>
+      </p>
       <p class="hint">
         这是源系统地图编辑器的截图，仅作对照；页面上的着色、气泡与点选仍基于矢量投影，两者视野不完全一致。
       </p>
