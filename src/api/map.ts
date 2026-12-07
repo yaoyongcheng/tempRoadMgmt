@@ -1,5 +1,7 @@
 import type { MapFeature, MapGeneratorOutput } from '@/types'
+import { API_BASE, ApiError, authHeader, request } from './http'
 import { fetchSiteMap } from './service'
+import type { MapSnapshotVO } from './vo'
 
 /**
  * 地图数据源：后端 `GET /api/map/site`
@@ -29,4 +31,30 @@ export function featureById(map: MapGeneratorOutput, id: string): MapFeature | u
 
 export function roadFeatures(map: MapGeneratorOutput): MapFeature[] {
   return map.features.filter((feature) => feature.type === 'ROAD')
+}
+
+/**
+ * 源系统地图预览截图（后端从快照表里读出来的 PNG）。
+ * <p>返回 objectURL，调用方负责在关闭时 revoke。
+ */
+export async function loadMapPicture(cacheKey = ''): Promise<string> {
+  const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : ''
+  const response = await fetch(`${API_BASE}/map/picture${query}`, { headers: { ...authHeader() } })
+  if (!response.ok) {
+    throw new ApiError(
+      response.status === 404 ? '还没有同步源系统地图预览图' : '预览图加载失败',
+      'HTTP_ERROR',
+      response.status,
+    )
+  }
+  const blob = await response.blob()
+  return URL.createObjectURL(blob)
+}
+
+/**
+ * 让后端从源系统重新完整拉一次地图资源并写库（版本元数据、矢量、预览图）。
+ * <p>仅项目管理人员可用，一次约 1–3 秒。
+ */
+export async function syncMapSnapshot(): Promise<MapSnapshotVO> {
+  return request<MapSnapshotVO>('/map/snapshot/sync', { method: 'POST', timeout: 120_000 })
 }

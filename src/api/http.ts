@@ -63,6 +63,14 @@ export function hasToken(): boolean {
   return Boolean(tokens?.accessToken)
 }
 
+/**
+ * 直接给 fetch 用的鉴权头。
+ * <p>图片这类二进制资源不走 JSON 信封，但同样要带令牌，用 {@link request} 取不了。
+ */
+export function authHeader(): Record<string, string> {
+  return tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {}
+}
+
 export function setTokens(input: { accessToken: string; refreshToken: string; expiresIn: number }): void {
   tokens = {
     accessToken: input.accessToken,

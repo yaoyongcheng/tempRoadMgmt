@@ -8,6 +8,7 @@ import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
+import { loadMapPicture, syncMapSnapshot } from '@/api/map'
 import { mapOverviewApplication } from '@/api/mappers'
 import { fetchOverview } from '@/api/service'
 import type { OverviewVO } from '@/api/vo'
@@ -63,6 +64,55 @@ const overview = ref<OverviewVO | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 let requestSeq = 0
+
+/** 源系统地图预览图：懒加载成 objectURL，关闭页面时释放 */
+const previewOpen = ref(false)
+const previewUrl = ref('')
+const previewBusy = ref(false)
+const previewSyncing = ref(false)
+const previewError = ref('')
+
+async function openPreview(): Promise<void> {
+  previewOpen.value = true
+  if (previewUrl.value || previewBusy.value) return
+  previewError.value = ''
+  previewBusy.value = true
+  try {
+    previewUrl.value = await loadMapPicture(map.output.updatedAt)
+  } catch (err) {
+    previewError.value = err instanceof ApiError ? err.message : '预览图加载失败'
+  } finally {
+    previewBusy.value = false
+  }
+}
+
+/** 让后端重新从源系统拉一次资源（含最新截图），再把页面上的底图一起刷新 */
+async function resyncMap(): Promise<void> {
+  if (previewSyncing.value) return
+  previewSyncing.value = true
+  previewError.value = ''
+  try {
+    const info = await syncMapSnapshot()
+    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+    previewUrl.value = ''
+    previewUrl.value = await loadMapPicture(String(info.id))
+    ui.toast(`已同步 ${info.versionName} · ${info.roadCount} 条道路 · ${info.polygonCount} 个地块`)
+    await map.load(true)
+    await loadOverview()
+  } catch (err) {
+    previewError.value = err instanceof ApiError ? err.message : '同步失败，请稍后重试'
+  } finally {
+    previewSyncing.value = false
+  }
+}
+
+function closePreview(): void {
+  previewOpen.value = false
+}
+
+onBeforeUnmount(() => {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+})
 
 const tomorrow = computed(() => tomorrowISO(now.value))
 const viewingTomorrow = computed(() => date.value === tomorrow.value)
@@ -392,6 +442,7 @@ async function share(): Promise<void> {
     <p class="overview-meta">
       {{ formatCnDate(parseISODate(date)) }} {{ periodLabel }} · <b>{{ summary.total }}</b> 处 · 全占
       {{ summary.full }} · 半占 {{ summary.half }} · 冲突 {{ summary.conflict }}
+      <button type="button" class="preview-link" @click="openPreview">源图预览</button>
     </p>
     <p v-if="!periodReady" class="hint warn">结束时间要晚于开始时间</p>
     <p v-else-if="loadError" class="hint warn">
@@ -406,6 +457,7 @@ async function share(): Promise<void> {
         :bubbles="activeBubbles"
         bubble-hint="查看详情 ›"
         :selected-ids="roadId ? [roadId] : []"
+        show-zoom
         show-legend
         @road-click="onRoadClick"
         @bubble-click="openRoadSheet"
@@ -450,6 +502,18 @@ async function share(): Promise<void> {
       </div>
       <button v-if="road" type="button" class="btn primary block" @click="startCreate(road)">
         新增占道
+      </button>
+    </BottomSheet>
+
+    <BottomSheet :open="previewOpen" title="源系统地图预览" @close="closePreview">
+      <p v-if="previewBusy" class="hint">正在加载预览图…</p>
+      <p v-else-if="previewError" class="hint warn">{{ previewError }}</p>
+      <img v-else-if="previewUrl" class="map-preview" :src="previewUrl" alt="源系统地图预览截图" />
+      <p class="hint">
+        这是源系统地图编辑器的截图，仅作对照；页面上的着色、气泡与点选仍基于矢量投影，两者视野不完全一致。
+      </p>
+      <button type="button" class="btn ghost block" :disabled="previewSyncing" @click="resyncMap">
+        {{ previewSyncing ? '正在从源系统同步…' : '重新同步地图资源' }}
       </button>
     </BottomSheet>
 

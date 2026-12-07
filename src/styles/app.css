@@ -176,6 +176,26 @@ select,
   color: #7a5410;
 }
 
+/* 总图：源系统预览图入口与弹层里的截图 */
+.preview-link {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.map-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #e4e9ef;
+}
+
 /* 总图时段摘要 */
 .overview-meta b {
   color: var(--primary-deep);

@@ -244,4 +244,24 @@ export interface SiteMapVO {
   features: unknown[]
 }
 
+/** 地图资源快照概要（同步接口 / 状态查询） */
+export interface MapSnapshotVO {
+  id: number
+  systemCode: string
+  projectId: string
+  versionId: number
+  versionName: string | null
+  versionDesc: string | null
+  sourceUpdatedAt: string | null
+  fetchedAt: string
+  viewWidth: number
+  viewHeight: number
+  polygonCount: number
+  lineCount: number
+  pointCount: number
+  roadCount: number
+  pictureName: string | null
+  pictureBytes: number | null
+}
+
 export type MetaVO = MetaData

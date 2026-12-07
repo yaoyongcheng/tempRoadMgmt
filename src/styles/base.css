@@ -791,25 +791,28 @@ overflow:auto}
 position:relative;
 overflow:hidden;
 border-radius:12px;
-background:#e4e9ef}
+background:#edeff2}
 .overview-map{
 height:auto;
 overflow:visible;
 background:transparent}
 .overview-map .map-viewport{
-height:326px;
+/* v6 底图按 1.4 取景，容器同比例定高，画面正好铺满不留白边 */
+height:auto;
+aspect-ratio:400 / 286;
 flex:none;
 border-radius:12px;
-background:#e4e9ef}
+background:#edeff2}
 .thumb{
 height:150px;
 margin:8px 0}
 .detail-map{
-height:330px;
+height:auto;
+aspect-ratio:400 / 286;
 margin:8px 0;
 border-radius:12px;
 overflow:hidden;
-background:#e4e9ef}
+background:#edeff2}
 .detail-map .map-block,.detail-map .map-viewport{
 height:100%}
 .edit-map{
@@ -854,7 +857,8 @@ touch-action:none}
 width:100%;
 height:100%;
 transform-origin:0 0;
-position:relative}
+position:relative;
+will-change:transform}
 .map-canvas,.map-canvas svg,.map-overlay{
 width:100%;
 height:100%;
@@ -862,6 +866,36 @@ display:block}
 .map-overlay{
 position:absolute;
 inset:0}
+/* 桌面端给抓取光标，移动端没有 hover 就不加 */
+@media (hover:hover) and (pointer:fine){
+.map-viewport.is-live{
+cursor:grab}
+.map-viewport.is-live.is-dragging{
+cursor:grabbing}}
+/* 地图数据未就绪时的占位，不挡事件、盖住灰底 */
+.map-state{
+position:absolute;
+inset:0;
+z-index:2;
+display:flex;
+flex-direction:column;
+align-items:center;
+justify-content:center;
+gap:8px;
+background:#edeff2;
+color:var(--sub);
+font-size:12px;
+pointer-events:none}
+.map-state button{
+pointer-events:auto;
+min-height:32px;
+border:0;
+border-radius:8px;
+background:#fff;
+color:var(--primary);
+padding:0 12px;
+font-size:12px;
+box-shadow:0 2px 8px #1428501f}
 .legend{
 flex:none;
 display:flex;
@@ -895,32 +929,48 @@ border-radius:2px}
 position:absolute;
 left:8px;
 bottom:8px;
-z-index:2;
-min-height:32px;
-border:0;
-border-radius:8px;
-background:#fff;
-color:var(--primary);
-padding:0 8px}
-.map-zoom{
-position:absolute;
-right:8px;
-top:50%;
-z-index:2;
-display:flex;
-flex-direction:column;
-gap:8px;
-transform:translateY(-50%)}
-.map-zoom button{
-width:40px;
-height:40px;
+z-index:3;
+min-height:34px;
 border:0;
 border-radius:10px;
 background:#fff;
-color:#1e2a44;
-font-size:24px;
-line-height:1;
+color:var(--primary);
+padding:0 10px;
+font-size:12px;
 box-shadow:0 4px 12px #14285029}
+/* 缩放控件：右下角竖排白卡，按住可连续缩放 */
+.map-zoom{
+position:absolute;
+right:8px;
+bottom:8px;
+z-index:3;
+display:flex;
+flex-direction:column;
+border-radius:10px;
+background:#fff;
+box-shadow:0 4px 12px #14285029;
+overflow:hidden}
+.map-zoom button{
+width:38px;
+height:38px;
+border:0;
+border-radius:0;
+background:#fff;
+color:#1e2a44;
+display:flex;
+align-items:center;
+justify-content:center;
+padding:0;
+touch-action:manipulation}
+.map-zoom button:active{
+background:#eef2f7}
+.map-zoom button.is-off{
+color:#c3ccd9}
+.zoom-split{
+display:block;
+height:1px;
+margin:0 6px;
+background:#e9eef5}
 .pick-page{
 flex:1;
 min-height:0;
@@ -933,9 +983,9 @@ margin:0 0 8px}
 flex:1;
 min-height:0}
 .pick-page .map-stage{
-/* v6 底图是 400×323 的横图：按比例定高，避免 flex 撑满后上下露出大片空白 */
+/* v6 底图按 1.4 取景：按比例定高，避免 flex 撑满后上下露出大片空白 */
 flex:0 0 auto;
-aspect-ratio:400 / 323;
+aspect-ratio:400 / 286;
 max-height:72vh;
 min-height:0}
 .pick-page .seg-list{

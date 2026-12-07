@@ -39,6 +39,14 @@ const activeId = ref<string | null>(null)
 const draft = ref<OccupySegment | null>(null)
 const openHits = ref(false)
 
+/** 选段页的地图不写死高度，按后端底图 viewBox 的实际宽高比撑开（当前 v6 是 400×286） */
+const stageAspect = computed(() => {
+  const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
+  const w = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+  const h = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 520
+  return `${w} / ${h}`
+})
+
 const active = computed(() => (activeId.value ? map.feature(activeId.value) : undefined))
 const length = computed(() => (active.value ? roadLengthM(active.value) : 0))
 const allowHalf = computed(() => active.value?.props.allowHalf !== false)
@@ -156,7 +164,11 @@ function onRange(startM: number, endM: number): void {
     <div
       class="map-stage"
       data-field="segment"
-      :style="mapHeight === '100%' ? undefined : { height: mapHeight }"
+      :style="
+        mapHeight === '100%'
+          ? { aspectRatio: stageAspect }
+          : { height: mapHeight }
+      "
     >
       <SiteMapView
         :selected-ids="chosen.map((seg) => seg.featureId)"
