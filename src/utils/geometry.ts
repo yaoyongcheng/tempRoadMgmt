@@ -58,6 +58,36 @@ export function polylineMid(points: [number, number][]): [number, number] {
   return pointAlong(points, 0.5)
 }
 
+/** 折线总长（与坐标同单位） */
+export function polylineLength(points: [number, number][]): number {
+  let total = 0
+  for (let i = 1; i < points.length; i += 1) {
+    total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+  }
+  return total
+}
+
+/**
+ * 两端各内缩 amount（与坐标同单位）后的折线。
+ *
+ * 描边改成平头（butt）后，色块不会再超过坐标点；再各收半个笔宽，
+ * 色块正好停在路口中心线以内——路口的十字不会多出一截「红棍」，
+ * 占道路段看上去才是这条路本身，而不是压在路上的细线。
+ */
+export function trimEnds(
+  points: [number, number][],
+  amount: number,
+): [number, number][] {
+  if (amount <= 0 || points.length < 2) return points
+  const total = polylineLength(points)
+  // 太短的碎段（不足两个笔宽）直接退化为中点，避免画出一个点或反向的线
+  if (total <= amount * 2 + 0.5) {
+    const mid = pointAlong(points, 0.5)
+    return [mid, mid]
+  }
+  return sliceByMeters(points, total, amount, total - amount)
+}
+
 export function distanceToPolyline(p: [number, number], points: [number, number][]): number {
   let best = Number.POSITIVE_INFINITY
   for (let i = 1; i < points.length; i += 1) {

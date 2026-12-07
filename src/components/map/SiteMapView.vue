@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { MapFeature, RoadTone } from '@/types'
 import { ROAD_HEX, DEVICE_COLORS } from '@/types'
 import { useMapStore } from '@/stores/map'
-import { distanceToPolyline, polylineMid, sliceByMeters } from '@/utils/geometry'
+import { distanceToPolyline, pointAlong, polylineMid, sliceByMeters, trimEnds } from '@/utils/geometry'
 import VehicleGlyph from './VehicleGlyph.vue'
 import type { MapBubble, MapSlice } from './types'
 
@@ -83,14 +83,30 @@ const viewBoxSize = computed(() => {
 /** 视口尺寸比：底图统一按 400 宽设计，字号 / 角标都以此换算，屏幕越大字越清楚 */
 const unit = computed(() => viewBoxSize.value.w / 400)
 
-function pointsOf(feature: MapFeature): string {
-  if (feature.geometry.kind !== 'polyline') return ''
-  return feature.geometry.points.map((p) => p.join(',')).join(' ')
-}
+/**
+ * 底图道路带宽度（视口单位），与后端 MapProjector 画的绿带逐像素对齐：
+ * 主路「外圈 4 / 内圈 3.2」，支路「外圈 2.4 / 内圈 1.6」（8m 以上算主路）。
+ *
+ * 占道色块用「外圈宽度」，正好等于底图那条绿带的宽度：色块就是这条路本身，
+ * 不再在内圈基础上再加 1.2~1.6 把整条带子连同外圈一起盖掉、宽出路面。
+ * 端点用平头并各内缩半个笔宽，色块停在路口中心线以内，不会探出去半截。
+ */
+const BAND_INNER_MAIN = 3.2
+const BAND_INNER_MINOR = 1.6
+const BAND_OUTER_MAIN = 4
+const BAND_OUTER_MINOR = 2.4
 
-/** 与底图路宽对齐：主路（8m、可半占）3.2，支路 1.6；选中 / 冲突再加粗一档 */
-const ROAD_W_MAIN = 3.2
-const ROAD_W_MINOR = 1.6
+function bandWidth(road: MapFeature, outer = false): number {
+  const main = (road.props?.width ?? 0) >= 7
+  const base = outer
+    ? main
+      ? BAND_OUTER_MAIN
+      : BAND_OUTER_MINOR
+    : main
+      ? BAND_INNER_MAIN
+      : BAND_INNER_MINOR
+  return base * unit.value
+}
 
 /** 已经有占道色块（slices）的路段，色块本身就是高亮，不必再铺一层蓝/红描边 */
 const sliceIds = computed(() => new Set(props.slices.map((item) => item.featureId)))
@@ -105,26 +121,39 @@ function toneStroke(road: MapFeature): { stroke: string; width: number } | null 
   const primary = props.primaryIds.includes(road.id)
   const conflict = props.conflictIds.includes(road.id)
   const tone = props.colorMap?.[road.id]
-  const base = (road.props?.width ?? 0) >= 7 ? ROAD_W_MAIN : ROAD_W_MINOR
-  if (primary) return { stroke: '#0F3D91', width: base + 2 }
-  if (conflict) return { stroke: ROAD_HEX.conflict, width: base + 1.6 }
-  if (tone && tone !== 'free') return { stroke: ROAD_HEX[tone], width: base + 1.2 }
-  if (picked) return { stroke: '#0F3D91', width: base + 2 }
+  const outer = bandWidth(road, true)
+  if (primary) return { stroke: '#0F3D91', width: outer + 1.2 * unit.value }
+  if (conflict) return { stroke: ROAD_HEX.conflict, width: outer + 1 * unit.value }
+  if (tone && tone !== 'free') return { stroke: ROAD_HEX[tone], width: outer }
+  if (picked) return { stroke: '#0F3D91', width: outer + 1.2 * unit.value }
   return null
+}
+
+/** 平头端点 + 半个笔宽内缩：色块正好收在路口中心线以内，不会多探出一截 */
+function strokePoints(points: [number, number][], width: number): string {
+  return trimEnds(points, width / 2)
+    .map((point) => point.join(','))
+    .join(' ')
 }
 
 const roadShapes = computed(() =>
   roads.value
     .map((road) => {
+      if (road.geometry.kind !== 'polyline') return null
       const stroke = toneStroke(road)
       if (!stroke) return null
+      const halo = props.selectedIds.includes(road.id) && !props.colorMap?.[road.id]
+      const haloWidth = bandWidth(road, true)
       return {
         id: road.id,
-        points: pointsOf(road),
+        points: strokePoints(road.geometry.points, stroke.width),
         stroke: stroke.stroke,
         width: stroke.width,
-        picked: props.selectedIds.includes(road.id),
-        halo: props.selectedIds.includes(road.id) && !props.colorMap?.[road.id],
+        halo,
+        haloPoints: halo
+          ? strokePoints(road.geometry.points, haloWidth)
+          : '',
+        haloWidth,
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item)),
@@ -185,6 +214,17 @@ function badgeWidth(text: string): number {
   return Math.max(26, width + 12) * unit.value
 }
 
+/** 路段中点的法线方向：角标沿法线偏出去，南北走向的路才不会把角标压在自己端点上 */
+function normalAt(points: [number, number][]): [number, number] {
+  const before = pointAlong(points, 0.48)
+  const after = pointAlong(points, 0.52)
+  const dx = after[0] - before[0]
+  const dy = after[1] - before[1]
+  const len = Math.hypot(dx, dy)
+  if (len < 1e-6) return [0, 1]
+  return [-dy / len, dx / len]
+}
+
 /** 路段角标：常态显示占道单数，不铺详细信息，避免密集时段互相压盖 */
 const badgeViews = computed(() =>
   props.badges
@@ -194,8 +234,28 @@ const badgeViews = computed(() =>
       const mid = polylineMid(road.geometry.points)
       const w = badgeWidth(badge.text)
       const half = 9 * unit.value
-      const cx = Math.min(Math.max(mid[0], w / 2 + 4), viewBoxSize.value.w - 4 - w / 2)
-      const cy = Math.min(Math.max(mid[1] + 16 * unit.value, 14 * unit.value), viewBoxSize.value.h - 16 * unit.value)
+      const off = 15 * unit.value
+      const [nx, ny] = normalAt(road.geometry.points)
+      const margin = (x: number, y: number): number =>
+        Math.min(
+          x - (w / 2 + 4),
+          viewBoxSize.value.w - 4 - (x + w / 2),
+          y - 16 * unit.value,
+          viewBoxSize.value.h - 16 * unit.value - y,
+        )
+      // 法线两侧都试，取离视口边界更远的一侧，避免把角标挤到边缘外
+      const spots = [1, -1].map((sign) => ({
+        x: mid[0] + nx * off * sign,
+        y: mid[1] + ny * off * sign,
+      }))
+      const spot = spots[0].x === spots[1].x && spots[0].y === spots[1].y
+        ? spots[0]
+        : spots.sort((a, b) => margin(b.x, b.y) - margin(a.x, a.y))[0]
+      const cx = Math.min(Math.max(spot.x, w / 2 + 4), viewBoxSize.value.w - 4 - w / 2)
+      const cy = Math.min(
+        Math.max(spot.y, 14 * unit.value),
+        viewBoxSize.value.h - 16 * unit.value,
+      )
       return {
         ...badge,
         color: badge.color || ROAD_HEX.conflict,
@@ -216,7 +276,12 @@ const dashedViews = computed(() => {
     .map((id) => {
       const road = roads.value.find((item) => item.id === id)
       if (!road || road.geometry.kind !== 'polyline') return null
-      return { id, points: pointsOf(road) }
+      const width = bandWidth(road, true)
+      return {
+        id,
+        width,
+        points: strokePoints(road.geometry.points, width),
+      }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
 })
@@ -232,9 +297,11 @@ const sliceViews = computed(() =>
         slice.startM,
         slice.endM,
       )
+      const width = bandWidth(road, true)
       return {
         key: `${slice.featureId}-${slice.startM}-${slice.endM}-${slice.color}-${index}`,
-        points: part.map((p) => p.join(',')).join(' '),
+        points: strokePoints(part, width),
+        width,
         color: slice.color,
         dash: slice.dash,
       }
@@ -640,18 +707,18 @@ onBeforeUnmount(() => {
             <template v-for="road in roadShapes" :key="road.id">
               <polyline
                 v-if="road.halo"
-                :points="road.points"
+                :points="road.haloPoints"
                 fill="none"
                 stroke="#0F3D91"
-                :stroke-width="road.width + 1.8 * unit"
-                stroke-linecap="round"
+                :stroke-width="road.haloWidth"
+                stroke-linecap="butt"
               />
               <polyline
                 :points="road.points"
                 fill="none"
                 :stroke="road.stroke"
                 :stroke-width="road.width"
-                stroke-linecap="round"
+                stroke-linecap="butt"
               />
             </template>
           </g>
@@ -661,9 +728,9 @@ onBeforeUnmount(() => {
               :points="dash.points"
               fill="none"
               :stroke="ROAD_HEX.conflict"
-              :stroke-width="3.2 * unit"
-              :stroke-dasharray="`${3.2 * unit} ${3.2 * unit}`"
-              stroke-linecap="round"
+              :stroke-width="dash.width"
+              :stroke-dasharray="`${dash.width} ${dash.width}`"
+              stroke-linecap="butt"
             />
           </g>
 
@@ -672,8 +739,8 @@ onBeforeUnmount(() => {
               :points="slice.points"
               fill="none"
               :stroke="slice.color"
-              :stroke-width="5.5 * unit"
-              stroke-linecap="round"
+              :stroke-width="slice.width"
+              stroke-linecap="butt"
               :stroke-dasharray="slice.dash"
             />
           </g>

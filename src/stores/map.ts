@@ -13,6 +13,15 @@ const EMPTY: MapGeneratorOutput = {
   features: [],
 }
 
+/** 从底图 SVG 字符串里取 viewBox（`0 0 400 308` 这种），取不到返回空串 */
+function parseViewBox(svg: string): string {
+  const match = /viewBox\s*=\s*["']([^"']+)["']/i.exec(svg)
+  if (!match) return ''
+  const parts = match[1].trim().split(/[\s,]+/).map(Number)
+  if (parts.length !== 4 || parts.some((value) => !Number.isFinite(value))) return ''
+  return parts.join(' ')
+}
+
 /**
  * 地图数据（GET /api/map/site）
  *
@@ -32,8 +41,27 @@ export const useMapStore = defineStore('map', () => {
       (feature) => feature.type === 'ROAD' && feature.geometry.kind === 'polyline',
     ),
   )
-  const viewBox = computed(() => output.value.base.viewBox)
   const baseContent = computed(() => output.value.base.content)
+
+  /**
+   * 视口坐标系以「底图 SVG 自带的 viewBox」为准。
+   *
+   * 叠加层的要素坐标是相对底图 viewBox 的，两者一旦不一致（接口里的 viewBox 与
+   * SVG 里写的不一样），整层要素就会被拉伸/错位，看着就像地图「转向了」。
+   * 这里统一从底图里读，接口字段只作兜底。
+   */
+  const viewBox = computed(() => {
+    const fromSvg = parseViewBox(output.value.base.content)
+    const declared = output.value.base.viewBox
+    if (fromSvg && declared && fromSvg !== declared) {
+      console.warn('[map] 底图 viewBox 与接口声明不一致，已按底图为准', {
+        svg: fromSvg,
+        declared,
+      })
+    }
+    return fromSvg || declared
+  })
+
   const ready = computed(() => output.value.features.length > 0)
 
   async function load(force = false): Promise<void> {
