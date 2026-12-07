@@ -20,11 +20,6 @@ const props = withDefaults(
     bubbles?: MapBubble[]
     /** 气泡右下角的操作提示（总图用来提示「点气泡看详情」） */
     bubbleHint?: string
-    /**
-     * 进图时自动对焦的路段（总图传当前时段的占道路段）。
-     * 只要这些路段画得开就放大取景，画不开就退回全景，避免一进页面厂区被压成一小团。
-     */
-    focusIds?: string[]
     interactive?: boolean
     showLegend?: boolean
     showConflictLegend?: boolean
@@ -40,7 +35,6 @@ const props = withDefaults(
     badges: () => [],
     bubbles: () => [],
     bubbleHint: '',
-    focusIds: () => [],
     interactive: true,
     showLegend: false,
     showConflictLegend: true,
@@ -367,68 +361,6 @@ function reset(): void {
   Object.assign(tf, { x: 0, y: 0, s: 1 })
 }
 
-/**
- * 初始取景：把 focusIds 指向的路段尽量铺开。
- *
- * 全景（s=1）时整块厂区压进 390 宽的屏，底图建筑名只有 6px，看着就是「一团灰」；
- * 按占道路段自动放大到「刚好铺满视口再留一点边」，
- * 既能把占道位置顶到眼前，字也跟着放大到能看清，还不用手动缩。
- * 占道路段本来就铺得很开（或没有占道）时自然退回全景。
- */
-const FOCUS_PAD = 0.86
-/** 初始取景的放大上限：再多就把厂区裁得只剩一小块，失去总图的意义 */
-const FOCUS_MAX = 1.35
-
-function fitToFocus(): void {
-  if (!props.interactive || !map.ready || viewportBox.w < 40) return
-  const ids = new Set(props.focusIds)
-  // 没指定对焦路段（详情页、选路页、缩略图）就保持全景，别和页面自己的取景打架
-  const targets = roads.value.filter((road) => ids.has(road.id))
-  if (!targets.length) return
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  for (const road of targets) {
-    if (road.geometry.kind !== 'polyline') continue
-    for (const point of road.geometry.points) {
-      minX = Math.min(minX, point[0])
-      maxX = Math.max(maxX, point[0])
-      minY = Math.min(minY, point[1])
-      maxY = Math.max(maxY, point[1])
-    }
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return
-  // 单条路的包围盒可能是一条线，给个下限，否则会算到 4 倍上限
-  const boxW = Math.max(maxX - minX, 26)
-  const boxH = Math.max(maxY - minY, 26)
-  const next = Math.min(
-    FOCUS_MAX,
-    clampScale(Math.min(viewportBox.w / boxW, viewportBox.h / boxH) * FOCUS_PAD),
-  )
-  if (next <= 1.06) {
-    reset()
-    return
-  }
-  // 视口单位 → 屏幕像素（底图与容器同宽高比，x/y 比例一致）
-  const px = viewportBox.w / viewBoxSize.value.w
-  const cx = (minX + maxX) / 2
-  const cy = (minY + maxY) / 2
-  apply({
-    s: next,
-    x: viewportBox.w / 2 - cx * px * next,
-    y: viewportBox.h / 2 - cy * px * next,
-  })
-}
-
-/** 数据或筛选变化后取一次景；浏览器下一次布局前容器尺寸才准，所以放到 nextTick 之后 */
-let fitTimer = 0
-
-function scheduleFit(): void {
-  window.clearTimeout(fitTimer)
-  fitTimer = window.setTimeout(fitToFocus, 30)
-}
-
 /* 惯性：松手后按摩擦衰减继续平移，碰到边界立即停 */
 let inertiaRaf = 0
 
@@ -669,28 +601,16 @@ onMounted(() => {
   sync()
   resizeObserver = new ResizeObserver(sync)
   resizeObserver.observe(host)
-  // 首屏取景：底图与路段数据可能晚于挂载到达，交给 watch 兜底，这里先试一次
-  scheduleFit()
 })
 
 watch(
   () => map.viewBox,
-  () => {
-    reset()
-    scheduleFit()
-  },
-)
-
-// 路段 / 占道范围变化时重新取景：换日期、换时段都直接对焦到当班占道的位置
-watch(
-  () => `${map.ready}|${roads.value.length}|${props.focusIds.join(',')}`,
-  () => scheduleFit(),
+  () => reset(),
 )
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
-  window.clearTimeout(fitTimer)
   stopInertia()
   stopHold()
   pointers.clear()
@@ -703,6 +623,7 @@ onBeforeUnmount(() => {
       ref="viewport"
       class="map-viewport"
       :class="{ 'is-live': interactive, 'is-dragging': dragging }"
+      :style="{ aspectRatio: `${viewBoxSize.w} / ${viewBoxSize.h}` }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"

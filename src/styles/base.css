@@ -797,9 +797,8 @@ height:auto;
 overflow:visible;
 background:transparent}
 .overview-map .map-viewport{
-/* v6 底图按 1.4 取景，容器同比例定高，画面正好铺满不留白边 */
+/* 底图自带取景比例（v6 之后是 400×440），容器跟它一致，画面铺满不留白边 */
 height:auto;
-aspect-ratio:400 / 286;
 flex:none;
 border-radius:12px;
 background:#edeff2}
@@ -808,13 +807,14 @@ height:150px;
 margin:8px 0}
 .detail-map{
 height:auto;
-aspect-ratio:400 / 286;
 margin:8px 0;
 border-radius:12px;
 overflow:hidden;
 background:#edeff2}
-.detail-map .map-block,.detail-map .map-viewport{
-height:100%}
+.detail-map .map-block{
+height:auto}
+.detail-map .map-viewport{
+height:auto}
 .edit-map{
 margin-top:8px}
 .seg-list{
@@ -863,16 +863,11 @@ will-change:transform}
 width:100%;
 height:100%;
 display:block}
-/* 底图按 400 宽设计，建筑名原字号在手机上只有 5~6px，压到绿道上就是一坨灰；
-   统一放大到 8 并加白描边，缩到全景也认得清是哪个车间 */
+/* 底图标注：字号、颜色都写在 SVG 里（和源系统一致——青蓝色建筑名、灰蓝路名），
+   这里只做两件事：手机上不选中文本、小字别虚 */
 .map-canvas svg text{
-font-size:8px;
-font-weight:600;
-fill:#5F6C7B;
-paint-order:stroke;
-stroke:#fff;
-stroke-width:1.8px;
-stroke-linejoin:round}
+user-select:none;
+-webkit-font-smoothing:antialiased}
 .map-overlay{
 position:absolute;
 inset:0}

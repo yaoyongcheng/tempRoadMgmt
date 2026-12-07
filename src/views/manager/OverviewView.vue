@@ -187,9 +187,6 @@ const badges = computed(() =>
   })),
 )
 
-/** 进图自动对焦到当前时段有占道的路段，没有占道时组件会退回全景 */
-const focusRoadIds = computed(() => badges.value.map((badge) => badge.featureId))
-
 const road = computed(() => (roadId.value ? map.feature(roadId.value) : undefined))
 const onRoad = computed(() => {
   const state = roadState.value
@@ -471,7 +468,6 @@ async function share(): Promise<void> {
       <SiteMapView
         :color-map="colors"
         :badges="badges"
-        :focus-ids="focusRoadIds"
         :bubbles="activeBubbles"
         bubble-hint="查看详情 ›"
         :selected-ids="roadId ? [roadId] : []"
