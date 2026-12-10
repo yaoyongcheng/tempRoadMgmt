@@ -1,7 +1,6 @@
 import type {
   ActionFlags,
   AppStatus,
-  ComplaintStatus,
   MetaData,
   OccupyType,
   Role,
@@ -53,8 +52,15 @@ export interface SegmentVO {
 
 export interface VehicleVO {
   type: string
+  /** 车辆所属路段；旧数据为空表示申请级车辆 */
+  featureId?: string
   count: number
   note?: string
+  startTime?: string
+  endTime?: string
+  occupyType?: string
+  occupyText?: string
+  atM?: number
   displayText: string
 }
 
@@ -97,34 +103,10 @@ export interface ConflictHitVO {
   selfTime: string
 }
 
-export interface ComplaintReplyVO {
-  operator: string
-  dept: string
-  time: string
-  opinion: string
-}
-
-export interface ComplaintVO {
-  id: number
-  applicationId: number
-  appCode: string
-  applicantUnit: string
-  contact: string
-  phone: string
-  roadText: string
-  date: string
-  startTime: string
-  endTime: string
-  reason: string
-  photos: string[]
-  status: ComplaintStatus
-  statusLabel: string
-  createdAt: string
-  reply?: ComplaintReplyVO
-}
-
 export interface ApplicationSummaryVO {
   id: number
+  /** 归属账号，前端用于二次校验「只展示自己的单据」 */
+  ownerId?: number
   code: string
   status: AppStatus
   statusLabel: string
@@ -134,6 +116,7 @@ export interface ApplicationSummaryVO {
   occupyText: string
   roadNames: string
   applyDate: string
+  applyEndDate?: string
   startTime: string
   endTime: string
   slotText: string
@@ -142,6 +125,10 @@ export interface ApplicationSummaryVO {
   contact: string
   phone: string
   purpose: string
+  /** 列表卡片展示用：原因 + 路段 + 车辆（与详情同构，省去逐单请求详情） */
+  reason: string
+  segments: SegmentVO[]
+  vehicles: VehicleVO[]
   submittedAt?: string
   createdAt: string
   updatedAt: string
@@ -160,8 +147,8 @@ export interface ApplicationDetailVO extends ApplicationSummaryVO {
   vehicles: VehicleVO[]
   safety: string[]
   history: HistoryVO[]
-  complaints: ComplaintVO[]
   conflicts: ConflictHitVO[]
+  areaApproval?: ApprovalVO | null
   approval?: ApprovalVO | null
   actions: ActionFlags
 }
@@ -233,6 +220,44 @@ export interface OverviewVO {
   periodText: string
   summary: { total: number; full: number; half: number; conflict: number }
   roads: OverviewRoadVO[]
+}
+
+/** 实时地图点位：此刻正在占道的一台车（无车辆时为一段占道路段），带里程点位 */
+export interface LivePointVO {
+  key: string
+  appId: number
+  code: string
+  featureId: string
+  roadName: string
+  atM: number
+  vehicleType: string
+  quantity: number
+  occupyType: OccupyType | string
+  startTime: string
+  endTime: string
+  date: string
+  endDate?: string
+  applicantUnit: string
+  unitShort: string
+  status: AppStatus
+  statusLabel: string
+}
+
+/** 实时地图路段着色：只回有占道的路段 */
+export interface LiveRoadVO {
+  featureId: string
+  name: string
+  tone: 'full' | 'half' | 'free' | 'conflict'
+}
+
+export interface LiveMapVO {
+  now: string
+  date: string
+  points: LivePointVO[]
+  roads: LiveRoadVO[]
+  fullCount: number
+  halfCount: number
+  roadCount: number
 }
 
 export interface SiteMapVO {

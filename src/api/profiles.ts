@@ -13,11 +13,15 @@ export function blankProfile(role: Role): UserProfile {
     name: '',
     unit: '',
     phone: '',
-    title: role === 'MANAGER' ? '项目管理人员' : '劳务分包人员',
+    title: role === 'MANAGER' ? '项目管理人员' : role === 'AREA_MANAGER' ? '片区经理' : '劳务分包人员',
     role,
   }
 }
 
 export function blankProfiles(): Record<Role, UserProfile> {
-  return { LABOR: blankProfile('LABOR'), MANAGER: blankProfile('MANAGER') }
+  return {
+    LABOR: blankProfile('LABOR'),
+    AREA_MANAGER: blankProfile('AREA_MANAGER'),
+    MANAGER: blankProfile('MANAGER'),
+  }
 }

@@ -9,11 +9,11 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** 无需登录 */
     public?: boolean
-    /** 仅该角色可进入 */
-    role?: Role
+    /** 可进入的角色（单个或列表）；审批相关页面片区经理与场保部共用 */
+    role?: Role | Role[]
     title?: string
     /** 底部标签栏归属 */
-    tab?: 'home' | 'work' | 'map' | 'complaint' | 'mine'
+    tab?: 'home' | 'work' | 'map' | 'live' | 'mine'
     /**
      * 页面层级，决定转场方向：进入更深一层右滑进入，回到上一层右滑退出。
      * 同层互切才看历史前进/后退（见 utils/pageTransition.ts）。
@@ -54,7 +54,11 @@ const routes: RouteRecordRaw[] = [
     path: '/labor/pick',
     name: 'labor-pick',
     component: () => import('@/views/labor/RoadPickView.vue'),
-    meta: { role: 'LABOR', title: '选择占道位置', depth: 2 },
+    // depth 4：选段页是「新建 / 修改」表单页的子页，可分别从 depth 2 / 3 进入。
+    // 只有比两者都深，返回时 delta 才为负、判定成 pop（右滑退出）；
+    // 若与表单页同深度（原来的 2），字符串返回走 push、历史位置 +1，会被误判成前进，
+    // 新页从右侧盖上来，选段页的地图控件（z-index 3/4）就压在新页上面。
+    meta: { role: 'LABOR', title: '选择占道位置', depth: 4 },
   },
   {
     path: '/labor/app/:id',
@@ -63,22 +67,12 @@ const routes: RouteRecordRaw[] = [
     meta: { role: 'LABOR', title: '申请详情', depth: 2 },
   },
   {
-    path: '/labor/complaints',
-    name: 'labor-complaints',
-    component: () => import('@/views/labor/ComplaintListView.vue'),
-    meta: { role: 'LABOR', tab: 'complaint', title: '现场投诉', depth: 1 },
-  },
-  {
-    path: '/labor/complaint/:id',
-    name: 'labor-complaint-new',
-    component: () => import('@/views/labor/ComplaintCreateView.vue'),
-    meta: { role: 'LABOR', title: '现场投诉', depth: 2 },
-  },
-  {
-    path: '/labor/complaint-record/:id',
-    name: 'labor-complaint-record',
-    component: () => import('@/views/labor/ComplaintRecordView.vue'),
-    meta: { role: 'LABOR', title: '投诉详情', depth: 2 },
+    // 实时地图：只回答「此刻哪些路被占」，替代原「现场投诉」。
+    // 与占道总图的区别是时间维度（现在 vs 指定日时段）和点位粒度（车辆点 vs 路段汇总）。
+    path: '/labor/live',
+    name: 'labor-live',
+    component: () => import('@/views/LiveMapView.vue'),
+    meta: { role: 'LABOR', tab: 'live', title: '实时地图', depth: 1 },
   },
 
   // ---------------- 项目管理人员 ----------------
@@ -86,13 +80,13 @@ const routes: RouteRecordRaw[] = [
     path: '/manager',
     name: 'manager-workbench',
     component: () => import('@/views/manager/WorkbenchView.vue'),
-    meta: { role: 'MANAGER', tab: 'work', title: '审批工作台', depth: 1 },
+    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'work', title: '审批工作台', depth: 1 },
   },
   {
     path: '/manager/app/:id',
     name: 'manager-detail',
     component: () => import('@/views/manager/ManagerDetailView.vue'),
-    meta: { role: 'MANAGER', title: '审批详情', depth: 2 },
+    meta: { role: ['AREA_MANAGER', 'MANAGER'], title: '审批详情', depth: 2 },
   },
   {
     path: '/manager/edit/:id',
@@ -104,6 +98,8 @@ const routes: RouteRecordRaw[] = [
     path: '/manager/conflict/:featureId',
     name: 'manager-conflict',
     component: () => import('@/views/manager/ConflictView.vue'),
+    // depth 保持 2：冲突页既能从详情（2）也能从协调会（2）进入，
+    // 页内又会跳到别的申请详情（2）——加深度会把那次前进误判成返回。
     meta: { role: 'MANAGER', title: '冲突对比', depth: 2 },
   },
   {
@@ -113,10 +109,12 @@ const routes: RouteRecordRaw[] = [
     meta: { role: 'MANAGER', title: '次日协调会', depth: 2 },
   },
   {
-    path: '/manager/complaints',
-    name: 'manager-complaints',
-    component: () => import('@/views/manager/ManagerComplaintsView.vue'),
-    meta: { role: 'MANAGER', tab: 'complaint', title: '投诉处理', depth: 1 },
+    // 管理端实时地图：与劳务端同一页面、同一数据口径，只是入口在审批底栏。
+    // 片区经理不参与（与占道总图一致的既有产品口径）。
+    path: '/manager/live',
+    name: 'manager-live',
+    component: () => import('@/views/LiveMapView.vue'),
+    meta: { role: 'MANAGER', tab: 'live', title: '实时地图', depth: 1 },
   },
   {
     path: '/map',
@@ -146,7 +144,7 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   // 刷新页面时先校验令牌，避免用过期身份进入页面
   if (!auth.ready) await auth.restore()
-  const home = auth.role === 'MANAGER' ? '/manager' : '/labor'
+  const home = auth.role === 'LABOR' ? '/labor' : '/manager'
 
   if (to.meta.public) {
     return auth.authed && auth.role ? { path: home, replace: true } : true
@@ -154,7 +152,12 @@ router.beforeEach(async (to) => {
   if (!auth.authed || !auth.role) {
     return { path: '/', replace: true }
   }
-  if (to.meta.role && to.meta.role !== auth.role) {
+  const allowed = to.meta.role
+    ? Array.isArray(to.meta.role)
+      ? to.meta.role
+      : [to.meta.role]
+    : null
+  if (allowed && !allowed.includes(auth.role)) {
     return { path: home, replace: true }
   }
   // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口

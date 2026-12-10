@@ -22,8 +22,10 @@ export function roadLengthM(feature: MapFeature | undefined): number {
 }
 
 export function segmentText(seg: OccupySegment, features: MapFeature[]): string {
+  // 以地图数据为准：草稿里可能存着改名前的老路名（「场内道路 4525」），
+  // 地图要素的 name 才是当前生效的命名（源系统注记 / 绑定建筑）
   const feature = features.find((item) => item.id === seg.featureId)
-  const name = seg.roadName || feature?.name || `未知道路 ${seg.featureId}`
+  const name = feature?.name || seg.roadName || `未知道路 ${seg.featureId}`
   const len = Math.max(0, seg.endM - seg.startM)
   return `${name} ${chainage(seg.startM)}～${chainage(seg.endM)} 约 ${len}m`
 }
@@ -31,6 +33,16 @@ export function segmentText(seg: OccupySegment, features: MapFeature[]): string 
 export function occupyText(type: OccupyType | ''): string {
   if (type === 'FULL') return '全占'
   if (type === 'HALF') return '半占'
+  return '未选'
+}
+
+/**
+ * 占道方式（全幅 / 半幅）：占道汇总行、地图气泡用这个词，与设计稿一致。
+ * 「占道类型」这类字段仍用 `occupyText` 的全占 / 半占，不改既有文案。
+ */
+export function occupyWidthText(type: OccupyType | ''): string {
+  if (type === 'FULL') return '全幅'
+  if (type === 'HALF') return '半幅'
   return '未选'
 }
 
@@ -83,7 +95,9 @@ export function guessShort(unit: string): string {
 }
 
 export function statusSentence(status: AppStatus, adjustNote?: string): string {
-  if (status === 'PENDING') return '已提交，等待场保部审批'
+  // 文案句式对齐设计稿：先片区经理、后场保部，逐级提示卡在哪一步
+  if (status === 'PENDING') return '待审批，等待片区经理审批'
+  if (status === 'SITE_PENDING') return '待审批，片区经理已审批，等待场保部审批'
   if (status === 'APPROVED')
     return adjustNote ? '已通过。场保部已调整本单，请按调整说明落实现场' : '已通过，请按安全措施落实现场'
   if (status === 'REJECTED') return '已驳回，可修改后重新提交'
@@ -92,7 +106,7 @@ export function statusSentence(status: AppStatus, adjustNote?: string): string {
 }
 
 export function statusLabel(status: AppStatus): string {
-  if (status === 'PENDING') return '待审批'
+  if (status === 'PENDING' || status === 'SITE_PENDING') return '待审批'
   if (status === 'APPROVED') return '已通过'
   if (status === 'REJECTED') return '已驳回'
   if (status === 'EXPIRED') return '已完成'

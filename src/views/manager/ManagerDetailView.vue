@@ -2,18 +2,20 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { REJECT_PRESETS } from '@/types'
-import { useComplaintStore } from '@/stores/complaint'
+import type { AppStatus } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
+import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
+import { approvalVerdict } from '@/utils/approval'
 import { occupyText, segmentText, vehiclesText } from '@/utils/format'
-import { formatCnDate, formatIsoCn } from '@/utils/time'
+import { roadColorsFor } from '@/utils/occupyView'
+import { applyPeriodText, formatIsoCn, occupySpanText } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
-import ComplaintPill from '@/components/ui/ComplaintPill.vue'
 import StatusPill from '@/components/ui/StatusPill.vue'
 import StateView from '@/components/ui/StateView.vue'
 
@@ -21,8 +23,8 @@ const route = useRoute()
 const router = useRouter()
 const map = useMapStore()
 const occupy = useOccupyStore()
-const complaints = useComplaintStore()
 const ui = useUiStore()
+const auth = useAuthStore()
 
 const id = computed(() => String(route.params.id || ''))
 const meta = useMetaStore()
@@ -37,9 +39,14 @@ const preset = computed(() => meta.data.rejectPresets ?? REJECT_PRESETS)
 
 const hits = computed(() => app.value?.conflicts ?? [])
 const conflictIds = computed(() => [...new Set(hits.value.map((hit) => hit.featureId))])
-const canAct = computed(() => app.value?.actions?.canApprove ?? app.value?.status === 'PENDING')
+const myStage = computed<AppStatus>(() => (auth.isAreaManager ? 'PENDING' : 'SITE_PENDING'))
+const canAct = computed(() => app.value?.actions?.canApprove ?? app.value?.status === myStage.value)
 const canEdit = computed(
-  () => app.value?.actions?.canEdit ?? (app.value?.status === 'PENDING' || app.value?.status === 'APPROVED'),
+  () =>
+    app.value?.actions?.canEdit ??
+    (app.value?.status === 'PENDING' ||
+      app.value?.status === 'SITE_PENDING' ||
+      app.value?.status === 'APPROVED'),
 )
 
 async function load(): Promise<void> {
@@ -52,18 +59,16 @@ async function load(): Promise<void> {
 
 onMounted(() => {
   void load()
-  if (!complaints.loaded) void complaints.loadList()
 })
-const relatedComplaints = computed(() =>
-  complaints.complaints.filter((item) => item.appId === id.value),
-)
 
+// 路段色块与导出 PDF 同色：按 segments 顺序取 ROAD_PALETTE，一条路段一种颜色
+const roadColors = computed(() => roadColorsFor(app.value?.segments ?? []))
 const slices = computed(() =>
   (app.value?.segments ?? []).map((seg) => ({
     featureId: seg.featureId,
     startM: seg.startM,
     endM: seg.endM,
-    color: '#0F3D91',
+    color: roadColors.value[seg.featureId] || '#0F3D91',
   })),
 )
 
@@ -72,7 +77,7 @@ async function pass(): Promise<void> {
   busy.value = true
   try {
     await occupy.approve(app.value.id, '同意')
-    ui.toast('已通过')
+    ui.toast(auth.isAreaManager ? '已通过，等待场保部审批' : '已通过')
   } catch (error) {
     ui.toast(error instanceof ApiError ? error.message : '审批失败')
   } finally {
@@ -185,8 +190,19 @@ async function confirmReject(): Promise<void> {
       <div class="kv"><span>用途</span><b>{{ app.purpose }}</b></div>
       <div class="kv"><span>占道类型</span><b>{{ occupyText(app.defaultOccupy) }}</b></div>
       <div class="kv">
-        <span>申请时间</span>
-        <b>{{ formatCnDate(app.date) }} {{ app.startTime }}–{{ app.endTime }}</b>
+        <span>申请时段</span>
+        <b>{{ applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime }) }}</b>
+      </div>
+      <div class="kv">
+        <span>占道时间</span>
+        <b>{{
+          occupySpanText({
+            date: app.date,
+            endDate: app.applyEndDate,
+            startTime: app.startTime,
+            endTime: app.endTime,
+          })
+        }}</b>
       </div>
       <div class="kv">
         <span>占道位置</span>
@@ -203,46 +219,26 @@ async function confirmReject(): Promise<void> {
       <div class="kv"><span>备注</span><b>{{ app.remark || '无' }}</b></div>
     </section>
 
-    <section v-if="relatedComplaints.length" class="block">
-      <h3>现场投诉</h3>
-      <div v-for="item in relatedComplaints" :key="item.id" class="timeline">
-        <b>
-          {{ formatIsoCn(item.createdAt) }}
-          <ComplaintPill :status="item.status" pending="待回复" />
-        </b>
-        <p>{{ item.reason }}</p>
-        <div v-if="item.photos.length" class="photo-grid">
-          <a
-            v-for="(src, index) in item.photos"
-            :key="`${item.id}-${index}`"
-            :href="src"
-            target="_blank"
-            rel="noreferrer"
-          >
-            <img :src="src" alt="现场照片" />
-          </a>
-        </div>
-        <div v-if="item.status === 'REPLIED' && item.reply" class="reply-box">
-          <b>回复意见</b>
-          <p>{{ item.reply.opinion }}</p>
-        </div>
-        <p v-else class="hint">尚未回复</p>
-      </div>
-    </section>
-
     <section class="block">
       <h3>审批结果</h3>
-      <template v-if="app.approval">
-        <div class="kv">
-          <span>审批人</span><b>{{ app.approval.dept }} {{ app.approval.approver }}</b>
-        </div>
-        <div class="kv"><span>审批时间</span><b>{{ formatIsoCn(app.approval.time) }}</b></div>
-        <div class="kv"><span>意见</span><b>{{ app.approval.opinion }}</b></div>
-        <div v-if="app.approval.adjustNote" class="kv">
-          <span>调整说明</span><b>{{ app.approval.adjustNote }}</b>
-        </div>
-      </template>
-      <p v-else class="hint">待场保部审批</p>
+      <!-- 两级审批各占一个节点：片区经理先，场保部后 -->
+      <div class="approval-node">
+        <b>片区经理</b>
+        <template v-if="app.areaApproval">
+          <p>【{{ approvalVerdict(app.areaApproval.action) }}】{{ app.areaApproval.opinion }}</p>
+          <span>{{ app.areaApproval.approver }} {{ formatIsoCn(app.areaApproval.time) }}</span>
+        </template>
+        <p v-else>待审批</p>
+      </div>
+      <div class="approval-node">
+        <b>场保部</b>
+        <template v-if="app.approval">
+          <p>【{{ approvalVerdict(app.approval.action) }}】{{ app.approval.opinion }}</p>
+          <span>{{ app.approval.approver }} {{ formatIsoCn(app.approval.time) }}</span>
+          <span v-if="app.approval.adjustNote">调整说明：{{ app.approval.adjustNote }}</span>
+        </template>
+        <p v-else>{{ app.areaApproval ? '待审批' : '待片区经理审批' }}</p>
+      </div>
     </section>
 
     <template v-if="canAct" #action>
@@ -252,6 +248,7 @@ async function confirmReject(): Promise<void> {
           <button type="button" class="btn primary" :disabled="busy" @click="pass">通过</button>
         </div>
         <button
+          v-if="auth.isManager"
           type="button"
           class="btn ghost block"
           @click="router.push(`/manager/edit/${app.id}?intent=pass`)"

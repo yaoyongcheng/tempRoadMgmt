@@ -1,18 +1,36 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { FormValue, SafetyMeasure, VehicleType } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
-import { TIME_PRESETS, timeOptions, toMinutes } from '@/utils/time'
-import { occupyText, roadNames } from '@/utils/format'
-import AppIcon from '../ui/AppIcon.vue'
+import { useUiStore } from '@/stores/ui'
+import {
+  TIME_PRESETS,
+  isShiftClosed,
+  nextDateISO,
+  shiftCycleStarts,
+  shiftCycleWindow,
+  shiftDateIssue,
+  shiftWindowText,
+  timeOptions,
+  todayISO,
+  toMinutes,
+  windowSpanText,
+} from '@/utils/time'
+import { stopSpan } from '@/utils/form'
+import { roadNames } from '@/utils/format'
+import BottomSheet from '@/components/ui/BottomSheet.vue'
 import FormDot from './FormDot.vue'
 
 /**
  * 占道申请表单（新建 / 修改 / 管理员编辑 / 总图补录共用）
  *
- * withMap=true 时「占道位置」由地图选择页负责，类型也只能跟着已选路段走，
- * 因此作业内容、常用时段、用途这些在选路段弹层里填，避免同一字段两处入口。
+ * withMap=true（劳务端新建/修改后重提）：按设计稿只保留 8 行——申请单位、联系人、
+ * 联系电话（来自账号，只读锁定）、申请时段（选周期：某日 18:00 → 次日 18:00）、
+ * 占道时间（只读，取选段页所有车辆的最早开始 ~ 最晚结束）、占道位置（转地图选段）、
+ * 申请原因、安全措施。占道类型随选段带出，车辆在选段页录入，都不再占表单行。
+ *
+ * withMap=false（管理员编辑 / 总图补录）：沿用完整表单，字段不受影响。
  */
 const props = withDefaults(
   defineProps<{
@@ -23,18 +41,83 @@ const props = withDefaults(
     /** 日期不可改时的提示 */
     dateHint?: string
   }>(),
-  { lockDate: false, showPurpose: true, withMap: false, dateHint: '仅可申请次日' },
+  { lockDate: false, showPurpose: true, withMap: false, dateHint: '仅可申请当日' },
 )
 
 const emit = defineEmits<{ 'update:value': [value: FormValue]; pick: [] }>()
 
 const map = useMapStore()
 const meta = useMetaStore()
+const ui = useUiStore()
 
 const ends = computed(() =>
   timeOptions(true).filter((item) => toMinutes(item) > toMinutes(props.value.startTime)),
 )
-const picked = computed(() => props.value.segments[0])
+
+/* ------------------------------ 申请时段 / 占道时间 ------------------------------ */
+
+/** 申请时段周期弹层 */
+const cycleOpen = ref(false)
+
+/** 可选周期：18:00 前含昨日，18:00 后从今日起，最远后天；结束日当天 16:00 后关闭 */
+const cycles = ref<{ date: string; closed: boolean; endsToday: boolean }[]>([])
+
+function openCycle(): void {
+  const now = new Date()
+  const today = todayISO(now)
+  cycles.value = shiftCycleStarts(now).map((date) => ({
+    date,
+    closed: isShiftClosed(date, now),
+    endsToday: nextDateISO(date) === today,
+  }))
+  cycleOpen.value = true
+}
+
+/**
+ * 选周期：只写申请时段（日期 + 次日），钟点恒为 18:00–18:00。
+ *
+ * 占道时间不在这里预填 —— 它由选段页里所有车辆的最早开始/最晚结束算出来，
+ * 没有车辆时就是空态「选择占道位置后自动生成」。
+ */
+function pickCycle(date: string): void {
+  const issue = shiftDateIssue(date)
+  if (issue) {
+    ui.toast(issue)
+    return
+  }
+  cycleOpen.value = false
+  // 只写申请时段：占道时间由车辆汇总而来（占道时间那一行直接读车辆），
+  // 已有车辆时换周期不用动它们，进选段页会自动夹到新窗口里
+  set({ date, endDate: nextDateISO(date) })
+}
+
+/** 有申请时段才允许去选占道位置（设计稿：请先选择申请时段） */
+const hasShift = computed(() => Boolean(props.value.date))
+
+/** 申请时段副标题：共 24 小时 / 今日 16:00 前可申请 */
+const shiftHint = computed(() => {
+  if (!props.value.date) return ''
+  return nextDateISO(props.value.date) === todayISO() ? '今日 16:00 前可申请' : '共 24 小时'
+})
+
+/**
+ * 占道时间 = 选段页里所有车辆的最早开始 ~ 最晚结束（只读，不手动填）。
+ * 还没放车辆时留空，只给一句说明。
+ */
+const occupyLine = computed(() => {
+  if (!props.value.date) return ''
+  const span = stopSpan(props.value)
+  if (!span) return ''
+  return windowSpanText(shiftCycleWindow(props.value.date), span.startTime, span.endTime)
+})
+
+function openPick(): void {
+  if (!hasShift.value && props.withMap) {
+    ui.toast('请先选择申请时段')
+    return
+  }
+  emit('pick')
+}
 
 function set(patch: Partial<FormValue>): void {
   emit('update:value', { ...props.value, ...patch })
@@ -86,7 +169,110 @@ function toggleSafety(name: string): void {
 </script>
 
 <template>
-  <div class="form-sheet">
+  <!-- 劳务端：与设计稿一致的紧凑表单 -->
+  <div v-if="withMap" class="form-sheet">
+    <div class="form-row" data-field="unit">
+      <span>申请单位</span>
+      <b class="field-lock">{{ value.applicantUnit || '—' }}</b>
+    </div>
+    <div class="form-row" data-field="contact">
+      <span>联系人</span>
+      <b class="field-lock">{{ value.contact || '—' }}</b>
+    </div>
+    <div class="form-row" data-field="phone">
+      <span>联系电话</span>
+      <b class="field-lock">{{ value.phone || '—' }}</b>
+    </div>
+
+    <!-- 申请时段：点开选一个周期（某日 18:00 → 次日 18:00），18:00 前含昨日、
+         18:00 后从今日起、最远后天；结束日当天 16:00 后该周期关闭 -->
+    <button type="button" class="form-row" data-field="time" @click="openCycle">
+      <span><i>*</i>申请时段</span>
+      <b :class="['form-pick', 'shift-pick', hasShift ? 'on' : 'is-empty']">
+        <span v-if="hasShift">
+          {{ shiftWindowText(value.date) }}
+          <em>{{ shiftHint }}</em>
+        </span>
+        <span v-else class="auto-window-empty">请选择周期</span>
+        <em>›</em>
+      </b>
+    </button>
+
+    <!-- 占道时间：只读，取选段页里所有车辆的最早开始 ~ 最晚结束，不手动填 -->
+    <div class="form-row" data-field="occupy-time">
+      <span>占道时间</span>
+      <b :class="occupyLine ? 'field-lock span' : 'field-lock span is-empty'">
+        {{ occupyLine || '选择占道位置后自动生成' }}
+      </b>
+    </div>
+
+    <!-- 占道位置：必须先有申请时段，否则整行置灰并提示先选周期 -->
+    <button
+      type="button"
+      :class="hasShift ? 'form-row' : 'form-row is-wait'"
+      data-field="segment"
+      @click="openPick"
+    >
+      <span><i>*</i>占道位置</span>
+      <b :class="value.segments.length ? 'form-pick on' : 'form-pick'">
+        {{
+          hasShift
+            ? value.segments.length
+              ? roadNames(value.segments, map.features)
+              : '请选择'
+            : '请先选择申请时段'
+        }}
+        <em>›</em>
+      </b>
+    </button>
+
+    <label class="form-row stack" data-field="reason">
+      <span><i>*</i>申请原因</span>
+      <textarea
+        rows="3"
+        :value="value.reason"
+        placeholder="请填写申请原因"
+        @input="set({ reason: ($event.target as HTMLTextAreaElement).value })"
+      />
+    </label>
+
+    <div class="form-block" data-field="safety">
+      <span><i>*</i>安全措施</span>
+      <div class="check-grid">
+        <button
+          v-for="item in meta.data.safetyMeasures"
+          :key="item"
+          type="button"
+          class="check"
+          :class="{ on: value.safety.includes(item as SafetyMeasure) }"
+          :aria-pressed="value.safety.includes(item as SafetyMeasure)"
+          @click="toggleSafety(item)"
+        >
+          {{ item }}
+        </button>
+      </div>
+    </div>
+
+    <BottomSheet :open="cycleOpen" title="选择申请时段" @close="cycleOpen = false">
+      <div class="cycle-list">
+        <button
+          v-for="item in cycles"
+          :key="item.date"
+          type="button"
+          :class="value.date === item.date ? 'on' : ''"
+          :disabled="item.closed"
+          @click="pickCycle(item.date)"
+        >
+          <b>{{ shiftWindowText(item.date) }}</b>
+          <em v-if="item.endsToday">今日 16:00 前可申请</em>
+          <em v-else>共 24 小时</em>
+        </button>
+      </div>
+    </BottomSheet>
+  </div>
+
+  <!-- 管理员编辑 / 总图补录：完整表单 -->
+  <div v-else class="form-sheet">
     <h3>申请信息</h3>
 
     <label class="form-row" data-field="unit">
@@ -120,50 +306,35 @@ function toggleSafety(name: string): void {
       />
     </label>
 
-    <button v-if="withMap" type="button" class="form-row" data-field="segment" @click="emit('pick')">
-      <span><i>*</i>占道位置</span>
-      <b :class="value.segments.length ? 'form-pick on' : 'form-pick'">
-        {{ value.segments.length ? roadNames(value.segments, map.features) : '请选择' }}
-        <AppIcon name="chevron" :size="18" />
-      </b>
-    </button>
-
-    <div v-if="withMap && picked" class="form-row" data-field="occupy">
+    <div class="form-row" data-field="occupy">
       <span><i>*</i>占道类型</span>
-      <b class="form-pick on">{{ occupyText(picked.occupyType) }}</b>
+      <div class="choice-row">
+        <button
+          type="button"
+          :class="value.defaultOccupy === 'FULL' ? 'choice on' : 'choice'"
+          @click="pickOccupy('FULL')"
+        >
+          <FormDot :on="value.defaultOccupy === 'FULL'" />全占
+        </button>
+        <button
+          type="button"
+          :class="value.defaultOccupy === 'HALF' ? 'choice on' : 'choice'"
+          @click="pickOccupy('HALF')"
+        >
+          <FormDot :on="value.defaultOccupy === 'HALF'" />半占
+        </button>
+      </div>
     </div>
 
-    <template v-if="!withMap">
-      <div class="form-row" data-field="occupy">
-        <span><i>*</i>占道类型</span>
-        <div class="choice-row">
-          <button
-            type="button"
-            :class="value.defaultOccupy === 'FULL' ? 'choice on' : 'choice'"
-            @click="pickOccupy('FULL')"
-          >
-            <FormDot :on="value.defaultOccupy === 'FULL'" />全占
-          </button>
-          <button
-            type="button"
-            :class="value.defaultOccupy === 'HALF' ? 'choice on' : 'choice'"
-            @click="pickOccupy('HALF')"
-          >
-            <FormDot :on="value.defaultOccupy === 'HALF'" />半占
-          </button>
-        </div>
-      </div>
-
-      <label class="form-row stack" data-field="reason">
-        <span><i>*</i>作业内容</span>
-        <textarea
-          rows="3"
-          :value="value.reason"
-          placeholder="请输入作业内容"
-          @input="set({ reason: ($event.target as HTMLTextAreaElement).value })"
-        />
-      </label>
-    </template>
+    <label class="form-row stack" data-field="reason">
+      <span><i>*</i>作业内容</span>
+      <textarea
+        rows="3"
+        :value="value.reason"
+        placeholder="请输入作业内容"
+        @input="set({ reason: ($event.target as HTMLTextAreaElement).value })"
+      />
+    </label>
 
     <label class="form-row">
       <span><i>*</i>申请日期</span>
@@ -190,7 +361,7 @@ function toggleSafety(name: string): void {
       </select>
     </label>
 
-    <div v-if="!withMap" class="form-row stack">
+    <div class="form-row stack">
       <span>常用时段</span>
       <div class="preset-row">
         <button
@@ -204,7 +375,7 @@ function toggleSafety(name: string): void {
       </div>
     </div>
 
-    <label v-if="!withMap && showPurpose" class="form-row" data-field="purpose">
+    <label v-if="showPurpose" class="form-row" data-field="purpose">
       <span><i>*</i>用途</span>
       <select
         :value="value.purpose"

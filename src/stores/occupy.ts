@@ -18,6 +18,7 @@ import {
   updateApplication,
   withdrawApplication,
   type ListParams,
+  type ListScope,
 } from '@/api/service'
 import type { MeetingResultVO, WorkbenchSummaryVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
@@ -59,7 +60,52 @@ export const useOccupyStore = defineStore('occupy', () => {
   const error = ref('')
   const loaded = ref(false)
 
+  /** 列表分页状态：劳务列表按 10 条/页滚动加载，管理端等仍一次取 100 条 */
+  const listPage = ref(0)
+  const listSize = ref(100)
+  const listTotal = ref(0)
+  const hasNext = ref(false)
+  const loadingMore = ref(false)
+  const moreError = ref('')
+  /** 首屏查询条件（如当前 tab 的 status），翻页时原样带上，保证页与页同源 */
+  const listParams = ref<ListParams>({})
+
   const dayPromises = new Map<string, Promise<void>>()
+
+  /**
+   * 归属隔离：账号变化（登录、登出、换号）时清空所有与账号绑定的数据。
+   *
+   * 这些数据只存在于内存和 sessionStorage 里，登出时并不会自动消失。
+   * 如果同一标签页换账号后不清，`loaded` 仍是 true，劳务列表会因为
+   * 「已加载过」直接跳过重查，把上一个账号的单据原样显示出来。
+   */
+  function resetForAccount(): void {
+    summaries.value = []
+    details.value = {}
+    workbench.value = null
+    draft.value = null
+    error.value = ''
+    loading.value = false
+    saving.value = false
+    loaded.value = false
+    listPage.value = 0
+    listSize.value = 100
+    listTotal.value = 0
+    hasNext.value = false
+    loadingMore.value = false
+    moreError.value = ''
+    listParams.value = {}
+    try {
+      sessionStorage.removeItem(DRAFT_KEY)
+    } catch {
+      /* 隐私模式禁用存储时忽略 */
+    }
+  }
+
+  watch(
+    () => auth.user?.id ?? '',
+    () => resetForAccount(),
+  )
 
   const apps = computed<Application[]>(() => {
     const listed = summaries.value.map((item) => details.value[item.id] ?? item)
@@ -86,6 +132,21 @@ export const useOccupyStore = defineStore('occupy', () => {
     draft.value = next
   }
 
+  /**
+   * 彻底清掉未提交的草稿（内存 + sessionStorage 各清一次）。
+   *
+   * 只把 ref 置 null 不够：ref 本来就是 null 时 watch 不会触发，存储里那份会留下来，
+   * 下次刷新/新标签页又被读回来，「新建」就带出了上一次的占道位置与占道时段。
+   */
+  function clearDraft(): void {
+    draft.value = null
+    try {
+      sessionStorage.removeItem(DRAFT_KEY)
+    } catch {
+      /* 隐私模式禁用存储时忽略 */
+    }
+  }
+
   function find(id: string): Application | undefined {
     return details.value[id] ?? summaries.value.find((app) => app.id === id)
   }
@@ -96,6 +157,11 @@ export const useOccupyStore = defineStore('occupy', () => {
     try {
       const page = await listApplications({ page: 0, size: 100, ...params })
       summaries.value = page.items.map(mapSummary)
+      listParams.value = params
+      listPage.value = page.page ?? 0
+      listSize.value = page.size || 100
+      listTotal.value = page.total
+      hasNext.value = page.hasNext
       loaded.value = true
     } catch (err) {
       error.value = errorText(err, '申请列表加载失败')
@@ -104,9 +170,60 @@ export const useOccupyStore = defineStore('occupy', () => {
     }
   }
 
-  async function loadDetail(id: string): Promise<Application | undefined> {
+  /**
+   * 列表首屏（劳务端）：每页 size 条，替换当前列表并重置分页游标。
+   *
+   * `params` 会记下来供 `loadMore` 续页使用（例如当前 tab 的 status）；
+   * 与 `loadList` 的区别只在条数：管理端工作台、占道总图需要一次拿到较多单据
+   * 做本地匹配，仍走 100 条的 `loadList`，互不影响。
+   */
+  async function loadListPaged(size = 10, params: ListParams = {}): Promise<void> {
+    loading.value = true
+    error.value = ''
+    moreError.value = ''
     try {
-      const vo = await getApplication(id)
+      const page = await listApplications({ page: 0, size, ...params })
+      summaries.value = page.items.map(mapSummary)
+      listParams.value = params
+      listPage.value = page.page ?? 0
+      listSize.value = page.size || size
+      listTotal.value = page.total
+      hasNext.value = page.hasNext
+      loaded.value = true
+    } catch (err) {
+      error.value = errorText(err, '申请列表加载失败')
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** 滚动到底追加下一页；按 id 去重，避免翻页期间新增单据造成重复 */
+  async function loadMore(): Promise<void> {
+    if (loadingMore.value || !hasNext.value) return
+    loadingMore.value = true
+    moreError.value = ''
+    try {
+      const next = listPage.value + 1
+      const page = await listApplications({ page: next, size: listSize.value, ...listParams.value })
+      const seen = new Set(summaries.value.map((item) => item.id))
+      const appended = page.items
+        .map(mapSummary)
+        .filter((item) => !seen.has(item.id))
+      summaries.value = [...summaries.value, ...appended]
+      listPage.value = page.page ?? next
+      listTotal.value = page.total
+      hasNext.value = page.hasNext
+    } catch (err) {
+      // 追加失败只影响底部提示，不清空已加载的列表
+      moreError.value = errorText(err, '加载更多失败')
+    } finally {
+      loadingMore.value = false
+    }
+  }
+
+  async function loadDetail(id: string, scope?: ListScope): Promise<Application | undefined> {
+    try {
+      const vo = await getApplication(id, scope)
       const mapped = mapDetail(vo)
       details.value = { ...details.value, [id]: mapped }
       return mapped
@@ -124,7 +241,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     const task = (async () => {
       try {
         const page = await listApplications({
-          status: ['PENDING', 'APPROVED'],
+          status: ['PENDING', 'SITE_PENDING', 'APPROVED'],
           date,
           page: 0,
           size: 50,
@@ -154,8 +271,9 @@ export const useOccupyStore = defineStore('occupy', () => {
 
   async function refreshAfterWrite(app?: Application): Promise<void> {
     if (app) details.value = { ...details.value, [app.id]: app }
-    await loadList()
-    if (auth.isManager) await loadWorkbench()
+    // 劳务端刷新也只取自己的单据，避免写完后短暂把他人数据载进内存
+    await loadList(auth.isApprover ? {} : { scope: 'MINE' })
+    if (auth.isApprover) await loadWorkbench()
   }
 
   /** 保存草稿：新建或覆盖编辑中的单据 */
@@ -270,9 +388,19 @@ export const useOccupyStore = defineStore('occupy', () => {
     saving,
     error,
     loaded,
+    listPage,
+    listSize,
+    listTotal,
+    hasNext,
+    loadingMore,
+    moreError,
+    listParams,
     setDraft,
+    clearDraft,
     find,
     loadList,
+    loadListPaged,
+    loadMore,
     loadDetail,
     ensureDayDetails,
     invalidateDays,

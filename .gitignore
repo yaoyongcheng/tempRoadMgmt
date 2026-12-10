@@ -13,3 +13,6 @@ dev-dist
 
 # 本地工具数据（项目记忆等），不进仓库
 .workbuddy
+
+# 一次性对比产物（Go/Java 底图渲染对比）
+compare-site-*.json

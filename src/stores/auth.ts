@@ -43,6 +43,10 @@ export const useAuthStore = defineStore('auth', () => {
   const role = computed<Role | null>(() => user.value?.role ?? null)
   const authed = computed(() => Boolean(user.value && hasToken()))
   const isManager = computed(() => role.value === 'MANAGER')
+  /** 片区经理：只负责第一级审批 */
+  const isAreaManager = computed(() => role.value === 'AREA_MANAGER')
+  /** 参与审批的角色（片区经理 / 场保部），数据可见范围按它放行 */
+  const isApprover = computed(() => isManager.value || isAreaManager.value)
   const profile = computed<UserProfile>(() =>
     user.value ?? blankProfiles()[role.value ?? 'LABOR'],
   )
@@ -132,6 +136,8 @@ export const useAuthStore = defineStore('auth', () => {
     ready,
     loading,
     isManager,
+    isAreaManager,
+    isApprover,
     profile,
     profiles,
     restore,

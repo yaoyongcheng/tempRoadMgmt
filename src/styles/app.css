@@ -8,34 +8,92 @@
  * 顺序上必须在 base.css 之后引入。
  */
 
+/*
+ * 全局禁缩放（移动端交互限制），两条规则缺一不可：
+ *
+ * 1. 必须用 `manipulation`，不能用 `pan-x pan-y`。
+ *    WebKit 只把 manipulation 当作「关闭双击放大」的开关；pan-x pan-y 会被当成
+ *    无法识别的值退回 auto —— 表现就是「明明设了禁缩放，双击还是放大」。
+ *
+ * 2. 必须落到**每一个元素**上，不能只写在 html / body。
+ *    touch-action 的有效值是「触点元素 → 最近滚动容器（含）」这一段的交集，
+ *    滚动容器的祖先不参与计算。页面的内容全在 .page-scroll / .sheet / .pick-scroll
+ *    这些 overflow 容器里，只给 body 设声明，容器内部一律退回 auto，双击照样放大。
+ *
+ * 放在最前面且用通配选择器（特异性 0,0,0）是刻意的：任何元素上的具体声明都会赢，
+ * 地图容器（.map-viewport / .map-viewport * = none）、双滑块（input[type=range] = none）、
+ * 时间滚轮（manipulation）都按各自规则生效，不受这里影响。
+ */
+*,
+*::before,
+*::after {
+  touch-action: manipulation;
+}
+
 html,
 body {
   height: 100%;
   height: 100dvh;
+  /*
+   * 根节点再收一道 pinch-zoom：没有「只禁捏合」的关键字，只能靠 pan-x pan-y。
+   * 它和上面每个元素的 manipulation 取交集 —— 双击由 manipulation 关掉，
+   * 双指捏合由这里去掉 pinch-zoom 关掉（JS 还有一层 preventDefault 兜底）。
+   * 若某版本 WebKit 不认 pan-x pan-y，交集退回元素自身的 manipulation，
+   * 双击依然是被封的，不会因此放开。
+   */
+  touch-action: pan-x pan-y;
 }
 
 body {
   -webkit-font-smoothing: antialiased;
+  /* 长按不弹「拷贝 / 存储图像」菜单，不出现蓝色选区 */
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  /* 安卓 Chrome 的字号自动放大 = 页面「被拉伸」，锁死成 100% */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* iOS 下拉回弹会把整页拖出屏幕外；页面本身不滚，回弹一并关掉 */
+  overscroll-behavior: none;
+}
+
+/* 图片、底图、画布一律不许拖出来另存，也不参与选中 */
+img,
+svg,
+canvas,
+video {
+  -webkit-user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/*
+ * 唯一例外：输入类控件。
+ * 不给它们恢复 user-select:text，安卓与桌面端无法框选、无法粘贴，编辑直接坏掉；
+ * touch-callout 也要放开，iOS 长按输入框的「粘贴」菜单才出得来。
+ * 表单本身不属于「页面内容」，与「禁止复制页面内容」不冲突。
+ */
+input,
+textarea,
+select,
+[contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/*
+ * 双滑块（里程起点 / 终点）要独占手势：body 的 pan-x pan-y 会让浏览器把横向拖拽
+ * 当成平移抢走，滑块就跟不上手了。
+ */
+input[type='range'] {
+  touch-action: none;
 }
 
 .app {
   isolation: isolate;
   background: var(--bg);
-}
-
-/* 输入区域恢复可选择 / 可长按，否则现场无法复制单号、电话 */
-input,
-textarea,
-select,
-.paper,
-.kv b,
-.apply-code,
-.code {
-  -webkit-user-select: text;
-  user-select: text;
 }
 
 .page-scroll {
@@ -108,6 +166,30 @@ select,
 .tabbar a svg {
   width: 22px;
   height: 22px;
+}
+
+/* 列表滚动加载：底部状态行（加载中 / 已显示全部 / 失败重试） */
+.list-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  margin: 4px 0 8px;
+  color: #93a1b5;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-more-retry {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid #d7e2f2;
+  border-radius: 16px;
+  background: #fff;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 /* 空态：设计稿只有一行灰字，这里补一个可操作的空态容器 */
@@ -213,7 +295,8 @@ select,
   overflow: auto;
   max-height: 52vh;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x pan-y;
+  /* 放大预览是「点开」的主动行为，双击不应再放大一次（pan-x pan-y 在 iOS 上不生效） */
+  touch-action: manipulation;
 }
 
 .preview-stage.is-zoomed .map-preview {
@@ -311,13 +394,6 @@ select,
   font-weight: 400;
 }
 
-/* 投诉照片可点开查看 */
-.photo-grid a {
-  display: block;
-  width: 96px;
-  height: 96px;
-}
-
 /* 选路段页底部确认条在安全区之上 */
 .pick-bar {
   padding-bottom: calc(10px + env(safe-area-inset-bottom));
@@ -385,6 +461,48 @@ select,
   display: none;
 }
 
+/* 路名注记只剩三条市政路（武威路 / 黄金园路辅路 / 黄金园路），
+   白名单在 stores/map.ts 里过滤；画布上的由屏幕坐标层重绘（缩放不糊），
+   底图烘焙的那一层在启用叠加层时藏掉，避免重影 */
+.map-canvas svg g.context-labels {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.map-canvas.is-labeled svg g.context-labels {
+  display: none;
+}
+
+.road-label-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* 与建筑名同一套路数：字号是实打实的 CSS 像素，缩放时只挪位置不缩放文字。
+   类名不能叫 .road-name —— 选段页卡片标题用的就是 .road-name，
+   复用它会把 absolute 定位套到标题上（space-between 失效、移除按钮缩到左边）。 */
+.road-map-label {
+  position: absolute;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 1.5px;
+  white-space: nowrap;
+  color: #55637a;
+  text-shadow:
+    0 0 1px #ffffff,
+    1px 0 0 #ffffff,
+    -1px 0 0 #ffffff,
+    0 1px 0 #ffffff,
+    0 -1px 0 #ffffff;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
 /* 叠加层的建筑名跟底图标注一样不可选中，长按不出现蓝色选区 */
 .map-overlay text {
   user-select: none;
@@ -413,6 +531,14 @@ select,
   white-space: nowrap;
 }
 
+/*
+ * 尺寸由脚本按「行数 × 行高 + 内边距 + 描边」算好写进 style（高 = min-height）：
+ * 正常情况正好贴合，内容再多也只是往下长，不会被裁。
+ *
+ * 这里刻意**不设 overflow: hidden**——iOS 18 Safari 会先把内容裁到圆角矩形里再栅格化，
+ * 行高与字体度量差半个像素时最后一行就会被切掉一截（Android 上看不出来，iOS 上很明显）。
+ * 同理加上 text-size-adjust: 100%，避免系统「文字大小」把 9~10px 的小字放大后撑破气泡。
+ */
 .map-bubble {
   position: absolute;
   box-sizing: border-box;
@@ -420,7 +546,9 @@ select,
   border-radius: 6px;
   background: #fff;
   padding: 5px 9px;
-  overflow: hidden;
+  overflow: visible;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   box-shadow: 0 1px 4px rgba(20, 40, 70, 0.12);
 }
@@ -431,7 +559,9 @@ select,
   font-weight: 600;
   line-height: 13px;
   color: #1c2836;
-  white-space: nowrap;
+  /* 宽度不够时折行（窄屏 320px），而不是溢出到边框外 */
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .map-bubble .bubble-sub {
@@ -439,7 +569,8 @@ select,
   font-size: 9px;
   line-height: 13px;
   color: #3d4d66;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .map-bubble .bubble-hint {
@@ -448,6 +579,102 @@ select,
   font-style: normal;
   line-height: 13px;
   text-align: right;
+}
+
+/*
+ * 气泡与点位的连线：屏幕坐标的 SVG，压在气泡下方、点位圆点上方。
+ */
+.pin-links {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/*
+ * 跟随车辆点位的气泡（选段页全屏）：两行定长文本，白色圆角卡片 + 车辆类型色描边。
+ * 宽高都由脚本按实测文字宽度算好写进 style，这里只保证不换行、不被裁。
+ */
+.pin-bubble {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  /* 吃掉指针事件：气泡常显后，点气泡不应穿透到地图上又加进一条路段 */
+  pointer-events: auto;
+  padding: 3px 8px;
+  border: 1.4px solid;
+  border-radius: 6px;
+  background: #fff;
+  /* 不裁切：iOS 上圆角 + 圆角裁切会把第二行的下缘切掉 */
+  overflow: visible;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  box-shadow: 0 2px 6px rgba(20, 40, 70, 0.16);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+/*
+ * 两行都是默认样式（深色），只有「时间」和「全幅/半幅」用 .is-hl 上色，
+ * 颜色取气泡描边色（--pin），一眼能看出是哪条路/哪台车，又不至于整框都是彩色。
+ */
+.pin-bubble .pin-bubble-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: #1c2836;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.pin-bubble .pin-bubble-sub {
+  display: block;
+  font-size: 11px;
+  line-height: 17px;
+  color: #55657e;
+  white-space: normal;
+  overflow-wrap: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 高亮片段：只给时间与全幅/半幅上色加粗，其余文字保持默认样式 */
+.map-bubble .is-hl,
+.pin-bubble .is-hl {
+  color: var(--bubble, var(--pin, #0f3d91));
+  font-weight: 700;
+}
+
+/*
+ * 气泡文字的隐藏测量节点（SiteMapView 用 creation 一个 span 来量真实宽度）。
+ *
+ * 不能改用 canvas.measureText：iOS 的 canvas 字体回退与 DOM 不同，加上高亮段是 700、
+ * 明细行有 tabular-nums，量出来比真实渲染窄 15%~20%，按它定的气泡宽度装不下时间，
+ * 时间被折成第二行、整个气泡变成三行。用 DOM 量就是所见即所得。
+ * 用 position: fixed 是为了不参与文档流、也不会撑出横向滚动条。
+ */
+.bubble-measure {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  display: block;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  line-height: 1;
+  letter-spacing: 0;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.bubble-measure .is-hl {
+  font-weight: 700;
 }
 
 /* 建筑名标签层：盖在底图之上、要素叠加层之下，纯展示、不吃指针事件。
@@ -627,6 +854,12 @@ select,
   position: absolute;
   inset: 0;
   background: var(--bg);
+  /* 每层自成层叠上下文（isolation 与 z-index 无关，auto 也生效）。
+   * 否则层本身只是 z-index:auto 的普通定位元素，页面内部的高层级控件
+   * （选段页地图「复位 / 全屏」z-index:4、车辆图例 z-index:3、底栏等）
+   * 会跳过所在层，直接和另一层比大小 —— 返回时就会压在新进场的页面上，
+   * 看起来是「旧页控件穿到新页之上」。 */
+  isolation: isolate;
 }
 
 /* 层级写死，不依赖两层的插入顺序：动的那层在上，垫底的那层在下 */
@@ -634,6 +867,14 @@ select,
 .route-pop-leave-active,
 .route-tab-leave-active {
   z-index: 2;
+}
+
+/* 垫底的那层显式给 1：叠了 isolation 之后，层内子孙只在层内比较，
+ * 但层与层之间仍要有明确次序，不能靠 auto 与 2 去碰运气。 */
+.route-push-leave-active,
+.route-pop-enter-active,
+.route-tab-enter-active {
+  z-index: 1;
 }
 
 /* 退场页不再接收点击：动画期间用户已经在点下一屏，别让旧页吃掉第一次手势 */
@@ -849,4 +1090,628 @@ select,
   box-shadow: 0 6px 18px rgba(20, 40, 80, 0.14);
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+/* ======================= 选择占道位置（劳务端） ======================= */
+/* 结构对齐设计稿：地图 + 底部面板（路段胶囊 / 路段卡片 / 车辆行） */
+
+.pick-work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pick-work .map-stage {
+  flex: 1;
+  min-height: 120px;
+  height: auto;
+  border-radius: 0;
+  position: relative;
+}
+
+.pick-work.is-full .map-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.pick-work.is-full .pick-panel {
+  display: none;
+}
+
+.map-full {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e2a44;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
+}
+
+/* 复位按钮：与全屏同一套外观，改贴左上角（不要再叫 map-reset，那是组件内「全图」的类名） */
+.map-full.map-top-btn {
+  left: 8px;
+  right: auto;
+}
+
+.pick-panel {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pick-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 12px 16px;
+}
+
+.pick-scroll > .btn.block {
+  margin-top: 4px;
+}
+
+/* 车辆图例：浮在地图底边，纯说明，不吃指针事件 */
+.vehicle-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.vehicle-legend.map-legend {
+  position: absolute;
+  z-index: 3;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(20, 40, 80, 0.12);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+/* 实时地图图例（设计稿 live-legend）：三项幅别居中，圆点色标，只读不拦手势 */
+.vehicle-legend.map-legend.live-legend {
+  justify-content: center;
+  gap: 22px;
+}
+
+.vehicle-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+}.vehicle-legend i,
+.stop-row-hd i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+/* 已选路段胶囊：当前查看项高亮为实心 */
+.location-pin {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.location-pin button {
+  flex: none;
+  max-width: 168px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1.5px solid var(--road, #d5deea);
+  border-radius: 17px;
+  background: #fff;
+  color: var(--road, #5c6b82);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.location-pin button.on {
+  background: var(--road, #2457d6);
+  color: #fff;
+  border-color: var(--road, #2457d6);
+}
+
+.road-card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 8px;
+  box-shadow: var(--shadow);
+}
+
+.road-card.on {
+  outline: 2px solid var(--road, #9dbdff);
+}
+
+.road-name {
+  border: 0;
+  background: none;
+  padding: 0;
+  min-height: 32px;
+  font-weight: 700;
+  text-align: left;
+  color: var(--road, #1e2a44);
+  /* 标题吃掉剩余宽度，长路名自己换行，不会把右边的「移除」挤走 */
+  flex: 1;
+  min-width: 0;
+}
+
+/* 卡片头的「移除」固定贴右：与下方车辆行的「删除」同一条右边界，上下对齐。
+   内边距跟「删除」一致（6px），两处文字右端才真正在一条竖线上 */
+.road-card .between > .text-btn {
+  flex: none;
+  padding: 0 6px;
+}
+
+/* 劳务端占道时段：只读展示（由选段页里所有车辆的最早开始/最晚结束自动生成），
+   浅底 + 无箭头，和可点的「占道位置」区分开 */
+.form-pick.auto-window {
+  max-width: 78%;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #f5f8fd;
+}
+
+.form-pick.auto-window > span em {
+  color: #6a7688;
+}
+
+/* 还没选占道位置：时段留空，只留灰色说明，不做成「已填写」的样子 */
+.form-pick.auto-window.empty {
+  background: #f7f9fc;
+  border: 1px dashed #d5deea;
+  color: #93a0b4;
+  font-weight: 400;
+}
+
+.form-pick.auto-window .auto-window-empty {
+  font-size: 12px;
+}
+
+.stop-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* 地图 ↔ 卡片联动：正在展示的那台车（地图上同时圈着一圈细环）。
+   只用一层很淡的底色，不加描边、不加左侧竖条 —— 卡片本身已经有路段色 outline，
+   再套一圈彩边会和行顶部的分隔线撞成「断开的方括号」。 */
+.stop-row.is-active {
+  background: #f1f6ff;
+  border-radius: 8px;
+  /* 分隔线让位给底色：留着它会在圆角处拐成两段弧，看着像个括号 */
+  border-top-color: transparent;
+}
+
+/* 行内的「当前」小标：flex 里固定宽度，标题那栏是 flex:1，出现时不会挤动其它元素 */
+.stop-now {
+  flex: none;
+  padding: 0 7px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 9px;
+  background: var(--road, #2457d6);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.stop-row-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stop-row-hd b {
+  flex: 1;
+  font-size: 13px;
+}
+
+.stop-row-hd button {
+  border: 0;
+  background: none;
+  color: var(--red);
+  min-height: 28px;
+}
+
+.stop-pair,
+.stop-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stop-pair select.stop-type {
+  width: 88px;
+  flex: none;
+  min-height: 32px;
+  padding: 2px 4px;
+}
+
+.stop-pair input {
+  width: 48px;
+  flex: none;
+  min-height: 32px;
+  padding: 2px 4px;
+  text-align: center;
+}
+
+.stop-time {
+  width: 100%;
+}
+
+/* 时间入口：点开底部「时 / 分」滚轮，比原生 select 更好点、也不会被系统样式裁字 */
+.stop-time .time-btn {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 2px 16px 2px 6px;
+  border: 1px solid #d5deea;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e2a44;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 小箭头：说明这里点开的是选择器，和原生下拉的观感对齐 */
+.stop-time .time-btn::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid #9aa7ba;
+  border-bottom: 1.5px solid #9aa7ba;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.stop-pair > span {
+  color: var(--sub);
+  flex: none;
+}
+
+.stop-occupy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.stop-occupy button {
+  min-height: 32px;
+  border: 1.5px solid #d5deea;
+  background: #f3f6fb;
+  color: #5c6b82;
+  border-radius: 8px;
+  padding: 0 8px;
+}
+
+.stop-occupy button.on {
+  background: #2457d6;
+  color: #fff;
+  border-color: #2457d6;
+  font-weight: 700;
+}
+
+.stop-occupy button:disabled {
+  opacity: 0.4;
+}
+
+/* 点位序号角标：悬在地图点位上方，屏幕像素字号，缩放不发虚。
+   实心色块 + 白字，压在道路名标签之上也认得出；小圆点仍留在原位做精确锚点。 */
+.point-badge {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--point, #2457d6);
+  border: 2px solid #fff;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  white-space: nowrap;
+}
+
+/* ------------------------- 申请时段 / 占道时间（设计稿 1208） ------------------------- */
+
+/* 申请时段周期列表：一项一个周期，结束日当天 16:00 后整项禁用 */
+.cycle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.cycle-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+
+.cycle-list button.on {
+  border-color: var(--primary);
+  background: #eef4ff;
+}
+
+.cycle-list button:disabled {
+  opacity: 0.45;
+  background: #f3f5f8;
+  border-color: var(--line);
+}
+
+.cycle-list b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cycle-list em {
+  font-style: normal;
+  color: #5c6b82;
+  font-size: 12px;
+}
+
+/* 申请时段：上一行窗口「12月19日 18:00 至 12月20日 18:00」，下一行时长/截止提示 */
+.form-pick.shift-pick > span {
+  font-weight: 650;
+}
+
+.form-pick.shift-pick > span em {
+  font-size: 12px;
+  font-weight: 500;
+  color: #8b95a8;
+  line-height: 1.35;
+}
+
+/* 占道时间：只读长文本，允许换行，空态灰字 */
+.field-lock.span {
+  max-width: 68%;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.field-lock.is-empty {
+  color: #8b95a8;
+  font-weight: 500;
+}
+
+/* 还没选申请时段时，占道位置整行置灰（点了会提示先选周期） */
+.form-row.is-wait {
+  opacity: 0.55;
+}
+
+/* 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时间 */
+.pick-summary {
+  margin: 6px 0 0;
+  padding: 8px 12px 10px;
+}
+
+.pick-summary h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.pick-summary .summary-period {
+  margin: 0 0 6px;
+  color: #5c6b82;
+  font-size: 12px;
+}
+
+.pick-summary .hint {
+  margin: 0;
+  color: var(--hint);
+  font-size: 12px;
+}
+
+.pick-summary .point-road:first-of-type {
+  margin-top: 0;
+}
+
+.occupy-tag {
+  display: inline-block;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.occupy-tag.half {
+  background: #ffe8a8;
+  color: #6b4a00;
+}
+
+.occupy-tag.full {
+  background: #f8d5d5;
+  color: #b42318;
+}
+
+/* ======================= 实时地图（劳务 / 管理共用） ======================= */
+/* 结构对齐设计稿：顶部「当前时刻 + 占道概况」一行，地图铺满剩余高度，
+   右上角「占道信息」按钮叠在地图上，点了才放出全部点位与气泡。 */
+
+.live-map {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.live-now {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #5c6b82;
+  background: var(--bg);
+}
+
+.live-now > span {
+  flex: none;
+}
+
+/* 概况文案最多占一半，点数多时省略号收掉，不把刷新按钮挤出去 */
+.live-now > b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.live-now > b.free {
+  font-weight: 500;
+  color: var(--hint);
+}
+
+.live-sync {
+  flex: none;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.live-sync:disabled {
+  color: var(--hint);
+}
+
+.live-stage {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 占道信息开关：叠在地图右上角，与「全图」复位按钮（左上角）不冲突 */
+.live-pin {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e2a44;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
+}
+
+.live-pin.on {
+  background: #2457d6;
+  color: #fff;
+}
+
+/* 按钮里的点位数量，收起时也能看出「此刻有几处占道」 */
+.live-pin > i {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.live-pin.on > i {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* 空态/错误提示压在地图正中：贴底会盖住图例（图例在 .map-stage 内部、不是浮层） */
+.live-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 48px);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #5c6b82;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 4px 14px rgba(20, 40, 80, 0.14);
+}
+
+/* 没有占道时开关不可点，视觉上也退到次要层级 */
+.live-pin:disabled {
+  color: var(--hint);
+  box-shadow: 0 2px 8px rgba(20, 40, 80, 0.1);
 }

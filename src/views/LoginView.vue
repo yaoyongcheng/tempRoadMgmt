@@ -68,7 +68,9 @@ async function submit(): Promise<void> {
       localStorage.removeItem(REMEMBER_KEY)
     }
     ui.toast(`已登录 ${who.unit} · ${who.name}`)
-    router.replace(who.role === 'MANAGER' ? '/manager' : '/labor')
+    // 片区经理在业务上属于项目管理人员，同样进管理端
+    const isStaff = who.role === 'MANAGER' || who.role === 'AREA_MANAGER'
+    router.replace(isStaff ? '/manager' : '/labor')
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '登录失败，请稍后重试'
   } finally {

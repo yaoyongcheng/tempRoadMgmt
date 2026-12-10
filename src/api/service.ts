@@ -3,10 +3,10 @@ import { request } from './http'
 import type {
   ApplicationDetailVO,
   ApplicationSummaryVO,
-  ComplaintVO,
   ConflictGroupVO,
   ConflictHitVO,
   LoginVO,
+  LiveMapVO,
   MeetingResultVO,
   MeetingVO,
   MetaVO,
@@ -65,8 +65,27 @@ export function fetchOverview(params: {
   })
 }
 
+/**
+ * 实时地图：服务器按「此刻」筛好的占道点位与路段着色。
+ *
+ * 时间判定放在后端：手机时间可能被改、时区也可能不对，实时高亮一旦跟着
+ * 客户端时钟走，现场看到的会和后台记录对不上。
+ */
+export function fetchLiveMap(): Promise<LiveMapVO> {
+  return request<LiveMapVO>('/map/live')
+}
+
 // ---------------- 占道申请 ----------------
+/**
+ * 列表归属范围：
+ * - MINE：只查当前登录账号自己的单据（劳务端固定用它，管理员也不会越界）；
+ * - ALL：查全部，仅管理员可用；
+ * - 不传：兼容旧调用，由后端按角色给默认值。
+ */
+export type ListScope = 'MINE' | 'ALL'
+
 export interface ListParams {
+  scope?: ListScope
   status?: string[]
   keyword?: string
   occupyType?: string
@@ -80,6 +99,7 @@ export interface ListParams {
 export function listApplications(params: ListParams = {}): Promise<PageResult<ApplicationSummaryVO>> {
   return request<PageResult<ApplicationSummaryVO>>('/applications', {
     query: {
+      scope: params.scope,
       status: params.status,
       keyword: params.keyword,
       occupyType: params.occupyType,
@@ -92,8 +112,11 @@ export function listApplications(params: ListParams = {}): Promise<PageResult<Ap
   })
 }
 
-export function getApplication(id: string): Promise<ApplicationDetailVO> {
-  return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}`)
+/** scope=MINE：强制只允许打开自己的单据（劳务端页面用），管理员也不会例外 */
+export function getApplication(id: string, scope?: ListScope): Promise<ApplicationDetailVO> {
+  return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}`, {
+    query: scope ? { scope } : undefined,
+  })
 }
 
 export function createApplication(payload: Record<string, unknown>): Promise<ApplicationDetailVO> {
@@ -194,33 +217,5 @@ export function confirmMeeting(date: string, force = false): Promise<MeetingResu
   return request<MeetingResultVO>(`/meetings/${encodeURIComponent(date)}/confirm`, {
     method: 'POST',
     body: { force },
-  })
-}
-
-// ---------------- 投诉 ----------------
-export function listComplaints(status?: 'SUBMITTED' | 'REPLIED'): Promise<PageResult<ComplaintVO>> {
-  return request<PageResult<ComplaintVO>>('/complaints', {
-    query: { status, page: 0, size: 50 },
-  })
-}
-
-export function getComplaint(id: string): Promise<ComplaintVO> {
-  return request<ComplaintVO>(`/complaints/${encodeURIComponent(id)}`)
-}
-
-export function createComplaint(
-  appId: string,
-  input: { reason: string; photos: string[] },
-): Promise<ComplaintVO> {
-  return request<ComplaintVO>(`/applications/${encodeURIComponent(appId)}/complaints`, {
-    method: 'POST',
-    body: input,
-  })
-}
-
-export function replyComplaint(id: string, opinion: string): Promise<ComplaintVO> {
-  return request<ComplaintVO>(`/complaints/${encodeURIComponent(id)}/reply`, {
-    method: 'POST',
-    body: { opinion },
   })
 }

@@ -11,6 +11,7 @@ import { useAuthStore } from './stores/auth'
 import { setUnauthorizedHandler } from './api/http'
 import { registerServiceWorker } from './utils/pwa'
 import { hideBootSplash, markEnvironment } from './utils/standalone'
+import { installTouchGuard } from './utils/touchGuard'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -35,9 +36,12 @@ hideBootSplash()
 // PWA 离线与更新（开发环境内部会跳过注册）
 registerServiceWorker()
 
+// 全站禁长按选中/复制、禁页面缩放（地图区域除外），见 utils/touchGuard.ts
+const releaseTouchGuard = installTouchGuard()
+
 // 开发期热更新会重跑入口，避免重复注册全局监听
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    /* 无全局副作用需要清理 */
+    releaseTouchGuard()
   })
 }

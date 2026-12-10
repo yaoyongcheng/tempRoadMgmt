@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Application, MapFeature } from '@/types'
+import { occupyWidthText } from '@/utils/format'
+import { roadColorsFor, stopTimeText, viewSegments } from '@/utils/occupyView'
+import { applyPeriodText, occupySpanText } from '@/utils/time'
+
+/**
+ * 占道信息汇总（对齐设计稿 ApplyCard.OccupySummary）。
+ *
+ * 列表卡片（带申请原因/时段）、详情页与选段页（roadsOnly，只要路段与车辆）
+ * 三处共用：一条路段一个分组，路段名用路段色，下面每台车一行
+ * 「车型 · 半幅/全幅 · N 辆 · 起止时间」。
+ */
+const props = withDefaults(
+  defineProps<{
+    app: Application
+    features?: MapFeature[]
+    /** 只要路段与车辆行，不重复申请原因/申请时段/占道时间 */
+    roadsOnly?: boolean
+  }>(),
+  { features: () => [], roadsOnly: false },
+)
+
+const colors = computed(() => roadColorsFor(props.app.segments))
+
+const rows = computed(() => viewSegments(props.app, props.features))
+
+const periodText = computed(() =>
+  applyPeriodText({
+    date: props.app.date,
+    endDate: props.app.applyEndDate,
+    startTime: props.app.startTime,
+  }),
+)
+
+const occupyTimeText = computed(() =>
+  occupySpanText({
+    date: props.app.date,
+    endDate: props.app.applyEndDate,
+    startTime: props.app.startTime,
+    endTime: props.app.endTime,
+  }),
+)
+</script>
+
+<template>
+  <div class="occupy-summary">
+    <template v-if="!roadsOnly">
+      <p class="apply-row">
+        <span>申请原因：</span>
+        <b>{{ app.reason?.trim() || '—' }}</b>
+      </p>
+      <p class="apply-row">
+        <span>申请时段：</span>
+        <b>{{ periodText }}</b>
+      </p>
+      <p class="apply-row">
+        <span>占道时间：</span>
+        <b>{{ occupyTimeText }}</b>
+      </p>
+    </template>
+
+    <div
+      v-for="row in rows"
+      :key="row.featureId"
+      class="point-road"
+      :style="{ '--road': colors[row.featureId] || '#163a86' }"
+    >
+      <b>{{ row.name }}</b>
+      <p v-if="!row.stops.length" class="hint">还没有车辆点位</p>
+      <p v-for="stop in row.stops" :key="stop.id" class="stop-line">
+        <b>{{ stop.type }}</b>
+        <span>
+          <em :class="['occupy-tag', stop.occupyType === 'FULL' ? 'full' : 'half']">
+            {{ occupyWidthText(stop.occupyType) }}
+          </em>
+          · {{ stop.count }} 辆 · {{ stopTimeText(app, stop) }}
+        </span>
+      </p>
+    </div>
+
+    <p v-if="!rows.length" class="hint">没有占道路段信息</p>
+  </div>
+</template>

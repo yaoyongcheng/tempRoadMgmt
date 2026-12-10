@@ -4,30 +4,37 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import AppIcon from '../ui/AppIcon.vue'
 
-const props = defineProps<{ tab: 'home' | 'work' | 'map' | 'complaint' | 'mine' }>()
+const props = defineProps<{ tab: 'home' | 'work' | 'map' | 'live' | 'mine' }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
 interface TabItem {
   to: string
-  id: 'home' | 'work' | 'map' | 'complaint' | 'mine'
+  id: 'home' | 'work' | 'map' | 'live' | 'mine'
   label: string
   icon: string
 }
 
 const items = computed<TabItem[]>(() => {
+  // 片区经理只做第一级审批，不参与总图、实时地图与协调会，底栏只留审批与我的
+  if (auth.isAreaManager) {
+    return [
+      { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
+      { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
+    ]
+  }
   if (auth.role === 'MANAGER') {
     return [
       { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
+      { to: '/manager/live', id: 'live', label: '实时地图', icon: 'location' },
       { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
-      { to: '/manager/complaints', id: 'complaint', label: '投诉处理', icon: 'speaker' },
       { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
     ]
   }
   return [
     { to: '/labor', id: 'home', label: '占道申请', icon: 'doc' },
-    { to: '/labor/complaints', id: 'complaint', label: '投诉', icon: 'speaker' },
+    { to: '/labor/live', id: 'live', label: '实时地图', icon: 'location' },
     { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
   ]
 })

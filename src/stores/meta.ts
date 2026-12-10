@@ -18,13 +18,10 @@ const FALLBACK: MetaData = {
   statuses: [
     { value: 'DRAFT', label: '草稿' },
     { value: 'PENDING', label: '待审批' },
+    { value: 'SITE_PENDING', label: '待审批' },
     { value: 'APPROVED', label: '已通过' },
     { value: 'REJECTED', label: '已驳回' },
     { value: 'EXPIRED', label: '已完成' },
-  ],
-  complaintStatuses: [
-    { value: 'SUBMITTED', label: '待回复' },
-    { value: 'REPLIED', label: '已回复' },
   ],
   maxSegments: 3,
   maxSubmitSegments: 1,

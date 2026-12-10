@@ -107,10 +107,6 @@ function openRoad(id: string): void {
     return
   }
 
-  if (!existing && props.value.segments.length >= 3) {
-    ui.toast('一条申请最多 3 段')
-    return
-  }
   draft.value = existing ? { ...existing } : makeSegment(feature, occupy)
   activeId.value = id
   openHits.value = false

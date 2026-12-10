@@ -96,6 +96,38 @@ export function distanceToPolyline(p: [number, number], points: [number, number]
   return best
 }
 
+/**
+ * 把点投影到折线上，返回它在这条路上的里程比例（0~1）。
+ * 用于拖动车辆点位：取最近的一段，再按投影位置累计里程。
+ */
+export function ratioAtPoint(p: [number, number], points: [number, number][]): number {
+  if (points.length < 2) return 0
+  let total = 0
+  const lengths: number[] = []
+  for (let i = 1; i < points.length; i += 1) {
+    const len = Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+    lengths.push(len)
+    total += len
+  }
+  if (total === 0) return 0
+  let best = { dist: Number.POSITIVE_INFINITY, along: 0 }
+  let walked = 0
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]
+    const b = points[i]
+    const abx = b[0] - a[0]
+    const aby = b[1] - a[1]
+    const len2 = abx * abx + aby * aby
+    const k = len2 === 0 ? 0 : Math.min(1, Math.max(0, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2))
+    const px = a[0] + abx * k
+    const py = a[1] + aby * k
+    const dist = Math.hypot(p[0] - px, p[1] - py)
+    if (dist < best.dist) best = { dist, along: walked + lengths[i - 1] * k }
+    walked += lengths[i - 1]
+  }
+  return Math.min(1, Math.max(0, best.along / total))
+}
+
 function distanceToSegment(p: [number, number], a: [number, number], b: [number, number]): number {
   const abx = b[0] - a[0]
   const aby = b[1] - a[1]

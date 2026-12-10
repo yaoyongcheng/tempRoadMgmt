@@ -1,19 +1,19 @@
 import type {
   AppStatus,
   Application,
-  Complaint,
   ConflictHitView,
   FormValue,
   Purpose,
   SafetyMeasure,
   UserProfile,
+  VehicleLine,
   VehicleType,
 } from '@/types'
 import type { ConflictGroup } from '@/utils/conflict'
+import { cleanVehicles, flatStops } from '@/utils/form'
 import type {
   ApplicationDetailVO,
   ApplicationSummaryVO,
-  ComplaintVO,
   ConflictGroupVO,
   ConflictHitVO,
   OverviewApplicationVO,
@@ -37,11 +37,16 @@ export function mapUser(vo: UserVO): UserProfile {
   }
 }
 
-function mapVehicle(line: VehicleVO): { type: VehicleType; count: number; note?: string } {
+function mapVehicle(line: VehicleVO): VehicleLine {
   return {
     type: line.type as VehicleType,
     count: line.count,
     note: line.note || undefined,
+    featureId: line.featureId || undefined,
+    startTime: line.startTime || undefined,
+    endTime: line.endTime || undefined,
+    occupyType: line.occupyType === 'FULL' || line.occupyType === 'HALF' ? line.occupyType : undefined,
+    atM: typeof line.atM === 'number' ? line.atM : undefined,
   }
 }
 
@@ -70,24 +75,25 @@ export function mapConflictHit(hit: ConflictHitVO): ConflictHitView {
   }
 }
 
-/** 列表摘要：segments 为空，页面靠 occupyText / roadNamesText 展示 */
+/** 列表摘要：与详情同构地带回原因、路段与车辆，卡片按设计稿直接展开 */
 export function mapSummary(vo: ApplicationSummaryVO): Application {
   return {
     id: String(vo.id),
     code: vo.code,
-    ownerId: '',
+    ownerId: String(vo.ownerId ?? ''),
     applicantUnit: vo.applicantUnit,
     unitShort: vo.unitShort,
     contact: vo.contact,
     phone: vo.phone,
-    reason: '',
+    reason: vo.reason ?? '',
     purpose: vo.purpose as Purpose,
     date: vo.applyDate,
+    applyEndDate: vo.applyEndDate || undefined,
     startTime: vo.startTime,
     endTime: vo.endTime,
     defaultOccupy: vo.occupyType === 'HALF' ? 'HALF' : 'FULL',
-    segments: [],
-    vehicles: [],
+    segments: mapSegments(vo.segments),
+    vehicles: (vo.vehicles ?? []).map(mapVehicle),
     safety: [],
     remark: '',
     status: vo.status,
@@ -118,6 +124,7 @@ export function mapDetail(vo: ApplicationDetailVO): Application {
     reason: vo.reason,
     purpose: vo.purpose as Purpose,
     date: vo.applyDate,
+    applyEndDate: vo.applyEndDate || undefined,
     startTime: vo.startTime,
     endTime: vo.endTime,
     defaultOccupy: vo.defaultOccupy || 'FULL',
@@ -130,6 +137,16 @@ export function mapDetail(vo: ApplicationDetailVO): Application {
     createdAt: vo.createdAt,
     updatedAt: vo.updatedAt,
     submittedAt: vo.submittedAt,
+    areaApproval: vo.areaApproval
+      ? {
+          approver: vo.areaApproval.approver,
+          dept: vo.areaApproval.dept,
+          time: vo.areaApproval.time,
+          opinion: vo.areaApproval.opinion,
+          action: vo.areaApproval.action,
+          adjustNote: vo.areaApproval.adjustNote,
+        }
+      : undefined,
     approval: vo.approval
       ? {
           approver: vo.approval.approver,
@@ -166,34 +183,6 @@ export function mapConflictGroup(vo: ConflictGroupVO): ConflictGroup {
     severity: vo.severity,
     apps: (vo.applications ?? []).map(mapSummary),
     overlapText: vo.overlapText,
-  }
-}
-
-export function mapComplaint(vo: ComplaintVO): Complaint {
-  return {
-    id: String(vo.id),
-    appId: String(vo.applicationId),
-    appCode: vo.appCode,
-    ownerId: '',
-    applicantUnit: vo.applicantUnit,
-    contact: vo.contact,
-    phone: vo.phone,
-    roadText: vo.roadText,
-    date: vo.date,
-    startTime: vo.startTime,
-    endTime: vo.endTime,
-    reason: vo.reason,
-    photos: vo.photos ?? [],
-    createdAt: vo.createdAt,
-    status: vo.status,
-    reply: vo.reply
-      ? {
-          operator: vo.reply.operator,
-          dept: vo.reply.dept,
-          time: vo.reply.time,
-          opinion: vo.reply.opinion,
-        }
-      : undefined,
   }
 }
 
@@ -245,6 +234,18 @@ export function toSaveRequest(form: FormValue, submit: boolean): Record<string, 
     endM: seg.endM,
     occupyType: seg.occupyType,
   }))
+  // 车辆：选了路段后按路段摊平（带路段、时段、点位）；否则退回申请级车辆
+  const stops = flatStops(form)
+  const vehicles = (stops.length ? stops : cleanVehicles(form.vehicles)).map((line) => ({
+    type: line.type,
+    count: line.count,
+    note: line.note || '',
+    featureId: line.featureId || '',
+    startTime: line.startTime || '',
+    endTime: line.endTime || '',
+    occupyType: line.occupyType || '',
+    atM: typeof line.atM === 'number' ? line.atM : null,
+  }))
   return {
     applicantUnit: form.applicantUnit.trim(),
     contact: form.contact.trim(),
@@ -254,13 +255,12 @@ export function toSaveRequest(form: FormValue, submit: boolean): Record<string, 
     reason: form.reason.trim() || `${form.purpose || '临时占道'}作业`,
     purpose: form.purpose || '其他',
     applyDate: form.date,
+    applyEndDate: form.endDate || '',
     startTime: form.startTime,
     endTime: form.endTime,
     defaultOccupy: form.defaultOccupy || segments[0]?.occupyType || 'FULL',
     segments,
-    vehicles: form.vehicles
-      .filter((line) => line.type && line.count > 0)
-      .map((line) => ({ type: line.type, count: line.count, note: line.note || '' })),
+    vehicles,
     safety: form.safety,
     remark: form.remark.trim(),
     submit,

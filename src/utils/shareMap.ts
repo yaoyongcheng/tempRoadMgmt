@@ -8,7 +8,8 @@
 export interface ShareRoad {
   points: [number, number][]
   color: string
-  wide: boolean
+  /** 线宽（图幅单位）：与底图绿带等宽，主路 4 / 支路 2.4，不要自己放大 */
+  band: number
 }
 
 export async function shareOverviewPng(input: {
@@ -23,7 +24,7 @@ export async function shareOverviewPng(input: {
   const marks = input.roads
     .map(
       (road) =>
-        `<polyline points="${road.points.map((point) => point.join(',')).join(' ')}" fill="none" stroke="${road.color}" stroke-width="${road.wide ? 11 : 7}" stroke-linecap="round" />`,
+        `<polyline points="${road.points.map((point) => point.join(',')).join(' ')}" fill="none" stroke="${road.color}" stroke-width="${road.band}" stroke-linecap="round" />`,
     )
     .join('')
   // 视口宽高比从底图自带的 viewBox 读，v6 之后是 400×286（以前写死 400×520，

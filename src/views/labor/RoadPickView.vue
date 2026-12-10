@@ -1,62 +1,761 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { FormValue } from '@/types'
+import type { FormValue, RoadStop, VehicleType } from '@/types'
+import { DEVICE_COLORS } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
+import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
-import { emptyLaborForm } from '@/utils/form'
+import { useUiStore } from '@/stores/ui'
+import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } from '@/utils/form'
 import { roadLengthM } from '@/utils/format'
+import { roadPaletteColor, stopTitle } from '@/utils/occupyView'
+import {
+  defaultOpenStop,
+  nextDateISO,
+  offsetHm,
+  offsetOf,
+  openTimeChoices,
+  shiftCycleWindow,
+  shiftDateIssue,
+  shiftWindowText,
+  todayISO,
+  windowRangeText,
+  windowSpanText,
+  windowTimeLabel,
+  type TimeChoice,
+} from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
-import SegmentPicker from '@/components/form/SegmentPicker.vue'
+import SiteMapView from '@/components/map/SiteMapView.vue'
+import TimeWheelPicker from '@/components/ui/TimeWheelPicker.vue'
 
 /**
- * 全屏选路段
+ * 选择占道位置（劳务端）
  *
- * 劳务端一次申请只占一段路，所以这里点路即选中整段，底部只切换全占 / 半占。
- * 选择结果写回 draft，返回时新建页从 draft 恢复，不会丢已填内容。
+ * 与设计稿一致：地图上点路添加占道位置，每个位置下可以放多台车，
+ * 每台车有自己的类型、数量、全幅/半幅、占道时段和地图点位（可拖动）。
+ * 结果写回草稿，返回新建页继续填其他内容。
  */
 const router = useRouter()
 const auth = useAuthStore()
 const map = useMapStore()
+const meta = useMetaStore()
 const occupy = useOccupyStore()
+const ui = useUiStore()
+
+const MAX_SEGMENTS = 8
 
 const editingId = computed(() => occupy.draft?.editingId)
-const form = computed<FormValue>(
-  () => occupy.draft?.form ?? emptyLaborForm(auth.profile),
-)
+const form = computed<FormValue>(() => occupy.draft?.form ?? emptyLaborForm(auth.profile))
 const back = computed(() => (editingId.value ? `/labor/edit/${editingId.value}` : '/labor/new'))
+
+const activeId = ref<string | null>((form.value.segments ?? [])[0]?.featureId ?? null)
+const pending = ref(false)
+const mapFull = ref(false)
+/** 地图组件实例：用于「复位」按钮恢复初始视图 */
+const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
+/** 下方卡片的滚动容器与 Tab 横条，联动时把选中项滚进可视区 */
+const scrollEl = ref<HTMLElement | null>(null)
+const tabBarEl = ref<HTMLElement | null>(null)
+/** 车辆行 / Tab 的 DOM 引用：按 id 存，切换时只滚对应那一个 */
+const stopEls = new Map<string, HTMLElement>()
+const tabEls = new Map<string, HTMLElement>()
+
+/** 复位：把地图的平移/缩放恢复到初始状态 */
+function resetMap(): void {
+  mapRef.value?.reset()
+}
+
+const segmentIds = computed(() => form.value.segments.map((seg) => seg.featureId))
+
+/** Tab 栏上的按钮总数：每条已选路段一个，等新位置时再多一个占位 */
+const tabCount = computed(() => form.value.segments.length + (pending.value ? 1 : 0))
+
+/** 只有一个按钮时 Tab 栏没有可切换的目标（卡片里已带路段名），整栏隐藏；两个及以上才显示 */
+const tabBar = computed(() => tabCount.value > 1)
+
+/** 当前查看的路段：activeId 失效时回落到第一段，保证永远有选中项 */
+const currentRoadId = computed(() => {
+  if (!segmentIds.value.length) return null
+  if (activeId.value && segmentIds.value.includes(activeId.value)) return activeId.value
+  // 正在等新位置：在选到路之前不选中任何已有路段，面板显示提示而不是旧卡片
+  if (pending.value) return null
+  return segmentIds.value[0]
+})
+
+/** 面板要渲染的路段：始终只有当前这一段 */
+const viewingIds = computed(() => {
+  if (!currentRoadId.value) return []
+  return [currentRoadId.value]
+})
+
+/**
+ * 当前选中的车辆点位：地图上画高亮环，卡片里高亮对应那台车。
+ * 点位 → 卡片联动靠它做唯一事实来源，两处同时切、不会一闪一闪。
+ */
+const activeStopId = ref<string | null>(null)
+
+/** 点位所属路段：点位被删、数据不同步时返回 null，调用方走兜底而不是瞎切 */
+function ownerSegment(stopId: string) {
+  return (
+    form.value.segments.find((seg) => (seg.stops ?? []).some((stop) => stop.id === stopId)) ?? null
+  )
+}
+
+/** 传给地图的选中点：点位已被移除时立刻失效，不留下「孤点」高亮 */
+const activeMarkerId = computed(() =>
+  activeStopId.value && ownerSegment(activeStopId.value) ? activeStopId.value : '',
+)
+
+/**
+ * 地图上按下/拖动某个点位 → 卡片切到该点所属的路段和车辆。
+ *
+ * 只在「按下」和「首次落到新点位」时切一次，随后的 pointermove 只更新里程，
+ * 卡片不会随着手指来回跳；点位已不在任何路段里（无匹配数据）时清高亮、卡片保持原样。
+ */
+function focusStop(stopId: string): void {
+  const owner = ownerSegment(stopId)
+  if (!owner) {
+    activeStopId.value = null
+    return
+  }
+  if (pending.value || activeId.value !== owner.featureId) selectRoad(owner.featureId)
+  activeStopId.value = stopId
+}
+
+/** 把元素滚进容器可视区（只动指定方向的 scrollTop/scrollLeft，不带着整页一起滚） */
+function revealIn(
+  container: HTMLElement | null,
+  el: HTMLElement | undefined,
+  axis: 'x' | 'y',
+): void {
+  if (!container || !el) return
+  const c = container.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  const pad = 8
+  if (axis === 'y') {
+    if (r.top < c.top + pad) container.scrollTop -= c.top + pad - r.top
+    else if (r.bottom > c.bottom - pad) container.scrollTop += r.bottom - (c.bottom - pad)
+  } else if (r.left < c.left + pad) {
+    container.scrollLeft -= c.left + pad - r.left
+  } else if (r.right > c.right - pad) {
+    container.scrollLeft += r.right - (c.right - pad)
+  }
+}
+
+function setStopEl(id: string, el: unknown): void {
+  if (el instanceof HTMLElement) stopEls.set(id, el)
+  else stopEls.delete(id)
+}
+
+function setTabEl(id: string, el: unknown): void {
+  if (el instanceof HTMLElement) tabEls.set(id, el)
+  else tabEls.delete(id)
+}
+
+// 选中点变化（含地图拖动、Tab 切换）后把对应的车辆行与 Tab 滚进可视区
+watch([activeStopId, currentRoadId], async ([stopId, roadId]) => {
+  await nextTick()
+  if (stopId) revealIn(scrollEl.value, stopEls.get(stopId), 'y')
+  if (roadId) revealIn(tabBarEl.value, tabEls.get(roadId), 'x')
+})
+
+/** 路段取色：与列表卡片、详情页汇总同一套调色板（设计稿 roadPaletteColor） */
+function colorOf(featureId: string): string {
+  const index = form.value.segments.findIndex((seg) => seg.featureId === featureId)
+  return roadPaletteColor(Math.max(0, index))
+}
+
+/** 路段按占道方式着色：全幅红、半幅黄，与列表页口径一致 */
+const slices = computed(() =>
+  form.value.segments.map((seg) => {
+    const feature = map.feature(seg.featureId)
+    return {
+      featureId: seg.featureId,
+      startM: seg.startM,
+      endM: seg.endM || (feature ? roadLengthM(feature) : 0),
+      color: colorOf(seg.featureId),
+    }
+  }),
+)
+
+/** 车辆点位：锁定在自己所属路段的占道范围内，越界的存量数据也夹回范围内 */
+const markers = computed(() =>
+  form.value.segments.flatMap((seg) => {
+    const feature = map.feature(seg.featureId)
+    const length = feature ? roadLengthM(feature) : seg.endM
+    const lo = Math.max(0, seg.startM)
+    const hi = Math.max(lo, seg.endM > 0 ? seg.endM : length)
+    return (seg.stops ?? []).map((stop) => ({
+      id: stop.id,
+      featureId: seg.featureId,
+      atM: Math.min(Math.max(stop.atM, lo), hi),
+      minM: lo,
+      maxM: hi,
+      color: DEVICE_COLORS[stop.type] || '#6B7785',
+    }))
+  }),
+)
+
+/* ------------------------------ 车辆时段 ------------------------------ */
+
+/**
+ * 申请时段由新建页先选好：这里不再改日期，只校验它还有效。
+ * 没选或周期已经关闭（昨天之前的周期 / 结束日已过 16:00）就退回新建页重选。
+ */
+function normalizeDate(): void {
+  const issue = form.value.date ? shiftDateIssue(form.value.date) : '请先选择申请时段'
+  if (issue) {
+    ui.toast(issue)
+    router.replace(back.value)
+    return
+  }
+  const endDate = nextDateISO(form.value.date)
+  if (form.value.endDate !== endDate) set({ endDate })
+}
+
+onMounted(normalizeDate)
+
+/**
+ * 可选时间窗口 = 申请时段「所选日 18:00 → 次日 18:00」。
+ * 车辆时间只能在这个窗口里选，而且已经过去的钟点不再出现在滚轮里，
+ * 因此车辆时段既不会落到申请时段之外，也不会选到过去。
+ */
+const timeWindow = computed(() => shiftCycleWindow(form.value.date || todayISO()))
+
+/** 新车辆的默认时段：还能选的最早开始 → 本周期终点 18:00 */
+function defaultSlot(): { startTime: string; endTime: string } | null {
+  return defaultOpenStop(timeWindow.value)
+}
+
+function stopOf(featureId: string, stopId: string): RoadStop | null {
+  const seg = form.value.segments.find((item) => item.featureId === featureId)
+  return (seg?.stops ?? []).find((item) => item.id === stopId) ?? null
+}
+
+/** 打开滚轮的哪一侧：null 表示没打开 */
+const timePicker = ref<{ featureId: string; stopId: string; role: 'start' | 'end' } | null>(null)
+
+const pickedStop = computed(() =>
+  timePicker.value ? stopOf(timePicker.value.featureId, timePicker.value.stopId) : null,
+)
+
+/**
+ * 选择范围（都在「所选日 18:00 ~ 次日 18:00」这个窗口内，小时和分钟都能选）：
+ *
+ * - 开始时间：窗口内、当前时刻之后的每一分钟（最晚到次日 17:59，给结束留 1 分钟）；
+ * - 结束时间：只从「该车开始时间 + 1 分钟」起，到次日 18:00 止。
+ *
+ * 滚轮里既没有早于当前时刻的格子，也没有早于或等于开始时间的格子，
+ * 所以既不会选到过去，也不会出现倒序，选完不需要再纠正。
+ */
+const pickerChoices = computed<TimeChoice[]>(() => {
+  const role = timePicker.value?.role
+  const win = timeWindow.value
+  if (!role) return []
+  if (role === 'start') return openTimeChoices(win, 0, win.endOffset - 1)
+  const start = pickedStop.value ? offsetOf(pickedStop.value.startTime, 'start', win) : 0
+  return openTimeChoices(win, Math.min(start + 1, win.endOffset), win.endOffset)
+})
+
+const pickerValue = computed(() => {
+  const role = timePicker.value?.role
+  const stop = pickedStop.value
+  if (!role || !stop) return 0
+  return offsetOf(role === 'start' ? stop.startTime : stop.endTime, role, timeWindow.value)
+})
+
+const pickerTitle = computed(() => (timePicker.value?.role === 'end' ? '结束时间' : '开始时间'))
+
+const pickerHint = computed(() => {
+  const choices = pickerChoices.value
+  if (!choices.length) return '当前周期已经没有可选的占道时间'
+  const first = choices[0].label
+  const last = choices[choices.length - 1].label
+  if (timePicker.value?.role === 'end') return `可选范围：${first} 至 ${last}，小时和分钟都可选`
+  return `可选范围：${first} 至 ${last}，已过去的时间不可选`
+})
+
+function openTimePicker(featureId: string, stopId: string, role: 'start' | 'end'): void {
+  timePicker.value = { featureId, stopId, role }
+}
+
+/**
+ * 滚轮给出的都是合法格子：直接写回。
+ *
+ * 开始时间可选整个窗口；如果选到了当前结束时间（或之后），结束时间自动顺延到
+ * 开始后 30 分钟（贴着次日 18:00 时收在窗口末端），保证结束永远晚于开始。
+ * 结束时间的滚轮里只有「开始之后」的格子，所以只管写回，不需要再调整开始。
+ */
+function applyPickedTime(choice: TimeChoice): void {
+  const target = timePicker.value
+  const stop = pickedStop.value
+  if (!target) return
+  if (target.role === 'start') {
+    const win = timeWindow.value
+    const end = stop ? offsetOf(stop.endTime, 'end', win) : win.endOffset
+    const endTime =
+      end > choice.offset
+        ? stop!.endTime
+        : offsetHm(Math.min(win.endOffset, choice.offset + 30), win)
+    patchStop(target.featureId, target.stopId, { startTime: choice.value, endTime })
+  } else {
+    patchStop(target.featureId, target.stopId, { endTime: choice.value })
+  }
+  timePicker.value = null
+}
+
+/** 卡片上展示的时段：12月9日 18:00 */
+function timeLabelOf(hm: string, role: 'start' | 'end'): string {
+  return windowTimeLabel(timeWindow.value, hm, role)
+}
+
+/**
+ * 存量数据（改过申请时段、旧单据）可能落在窗口外或已经过去：
+ * 进来时夹回「当前还能选的」范围内，避免卡片显示一个滚轮里根本选不到的时间。
+ */
+function normalizeStopTimes(): void {
+  if (!form.value.date) return
+  const win = timeWindow.value
+  const openStarts = openTimeChoices(win, 0, win.endOffset - 1)
+  if (!openStarts.length) return
+  const floor = openStarts[0].offset
+  for (const seg of form.value.segments) {
+    for (const stop of seg.stops ?? []) {
+      const start = offsetOf(stop.startTime, 'start', win)
+      const end = offsetOf(stop.endTime, 'end', win)
+      // 已过去的开始时间：挪到「当前还能选的最早一格」（设计稿同口径）
+      const nextStart = Math.min(Math.max(start, floor), win.endOffset - 1)
+      // 结束时间已经过去或早于开始：改成本周期终点 18:00，而不是只留 1 分钟
+      const nextEnd =
+        end > nextStart && end <= win.endOffset ? end : win.endOffset
+      if (nextStart === start && nextEnd === end) continue
+      patchStop(seg.featureId, stop.id, {
+        startTime: offsetHm(nextStart, win),
+        endTime: offsetHm(nextEnd, win),
+      })
+    }
+  }
+}
+
+onMounted(normalizeStopTimes)
+
+/**
+ * 占道日期变了（在新建页改「占道时间段」）：时间窗口整体平移，
+ * 已有车辆的时段要按新窗口重新夹一遍，保证仍然落在申请时间段内。
+ */
+watch(
+  () => form.value.date,
+  () => normalizeStopTimes(),
+)
+
+/**
+ * 点位气泡：只在全屏时展示，避免小窗里挤满卡片。
+ * 文案与设计稿一致：`天泵 · 1辆 · 半幅` + `12月9日 18:00–12月10日 18:00`。
+ */
+/**
+ * 地图气泡：与详情页同一套口径（「汽车吊 · 1 辆 · 半幅」+ 起止时间），
+ * 位置与避让仍由地图组件按点位屏幕坐标现算，拖动点位时实时跟随。
+ * 不再只在全屏时才出气泡 —— 设计稿里选段页一进来就能看到车辆点位的气泡。
+ */
+const pointBubbles = computed(() =>
+  form.value.segments.flatMap((seg) =>
+    (seg.stops ?? []).map((stop) => ({
+      id: stop.id,
+      color: DEVICE_COLORS[stop.type] || '#6B7785',
+      title: stopTitle(stop),
+      subtitle: windowRangeText(timeWindow.value, stop.startTime, stop.endTime),
+    })),
+  ),
+)
+
+/**
+ * 占道信息汇总：只列已经有车辆的路段，每台车一行
+ * （类型 + 全/半幅 + 数量 + 自己的占道时间）。与卡片同一份数据，不会两边不一致。
+ */
+const summaryRows = computed(() =>
+  form.value.segments
+    .filter((seg) => (seg.stops ?? []).length)
+    .map((seg) => ({
+      featureId: seg.featureId,
+      name: map.feature(seg.featureId)?.name ?? seg.featureId,
+      stops: (seg.stops ?? []).map((stop) => ({
+        id: stop.id,
+        type: stop.type,
+        count: stop.count,
+        occupyType: stop.occupyType,
+        timeText: windowSpanText(timeWindow.value, stop.startTime, stop.endTime),
+      })),
+    })),
+)
 
 function setForm(next: FormValue): void {
   occupy.setDraft({ editingId: editingId.value, form: next })
 }
 
-function confirm(): void {
-  const segments = form.value.segments.map((seg) => {
-    const feature = map.feature(seg.featureId)
-    return {
-      ...seg,
-      rangeMode: 'ALL' as const,
-      startM: 0,
-      endM: feature ? roadLengthM(feature) : seg.endM,
-    }
+function set(patch: Partial<FormValue>): void {
+  setForm({ ...form.value, ...patch })
+}
+
+/* ------------------------------ 路段 ------------------------------ */
+
+/** 选中某条已选路段：解除「等新位置」状态，避免确定时被判成没选完 */
+function selectRoad(id: string): void {
+  activeId.value = id
+  pending.value = false
+  // 手动切 Tab 时，上一个路段选中的车辆不再高亮，避免出现「卡片是 A 路、高亮在 B 路」
+  if (activeStopId.value && ownerSegment(activeStopId.value)?.featureId !== id) {
+    activeStopId.value = null
+  }
+}
+
+/** 选中「新占道位置」：等待在地图上点一条新路 */
+function selectPending(): void {
+  activeId.value = null
+  pending.value = true
+  activeStopId.value = null
+}
+
+function addRoad(id: string): void {
+  const feature = map.feature(id)
+  if (!feature || feature.type !== 'ROAD') return
+  const existing = form.value.segments.find((seg) => seg.featureId === id)
+  if (existing) {
+    activeId.value = id
+    if (pending.value) ui.toast('这条路已经添加，请再点一条新道路')
+    return
+  }
+  if (form.value.segments.length > 0 && !pending.value) {
+    ui.toast('请先点击增加占道位置')
+    return
+  }
+  if (form.value.segments.length >= MAX_SEGMENTS) {
+    ui.toast(`一条申请最多 ${MAX_SEGMENTS} 条道路`)
+    return
+  }
+  const type = feature.props.allowHalf === false ? 'FULL' : 'HALF'
+  const slot = defaultSlot()
+  if (!slot) {
+    ui.toast('当前周期已经没有可选的占道时间')
+    return
+  }
+  const segment = makeSegment(feature, type)
+  segment.stops = [newRoadStop(roadLengthM(feature), 0, slot.startTime, slot.endTime, type)]
+  set({
+    segments: [...form.value.segments, segment],
+    defaultOccupy: form.value.defaultOccupy || type,
   })
-  occupy.setDraft({ editingId: editingId.value, form: { ...form.value, segments } })
+  pending.value = false
+  activeId.value = id
+  // 新路段自带的第一个点位直接进入选中态，地图高亮和卡片里的「当前」标签立刻对上
+  activeStopId.value = segment.stops[0]?.id ?? null
+}
+
+function askAdd(): void {
+  if (form.value.segments.length >= MAX_SEGMENTS) {
+    ui.toast(`一条申请最多 ${MAX_SEGMENTS} 条道路`)
+    return
+  }
+  if (pending.value) {
+    ui.toast('请在地图上选择一条新道路')
+    activeId.value = null
+    return
+  }
+  pending.value = true
+  activeId.value = null
+}
+
+function removeSegment(featureId: string): void {
+  // 先判断当前选中点是否落在这条要被删的路段上，删完再判就查不到了
+  const activeGone = activeStopId.value
+    ? ownerSegment(activeStopId.value)?.featureId === featureId
+    : false
+  const rest = form.value.segments.filter((seg) => seg.featureId !== featureId)
+  set({ segments: rest, defaultOccupy: rest[0]?.occupyType ?? form.value.defaultOccupy })
+  if (activeGone) activeStopId.value = null
+  if (!rest.length) {
+    activeId.value = null
+    return
+  }
+  activeId.value = rest.some((seg) => seg.featureId === activeId.value) ? activeId.value : rest[0].featureId
+}
+
+function updateSegment(featureId: string, stops: RoadStop[]): void {
+  set({
+    segments: form.value.segments.map((seg) => (seg.featureId === featureId ? { ...seg, stops } : seg)),
+  })
+}
+
+/* ------------------------------ 车辆 ------------------------------ */
+
+function addStop(featureId: string): void {
+  const seg = form.value.segments.find((item) => item.featureId === featureId)
+  if (!seg) return
+  const feature = map.feature(featureId)
+  const length = feature ? roadLengthM(feature) : seg.endM
+  const lo = Math.max(0, seg.startM)
+  const hi = Math.max(lo, seg.endM > 0 ? seg.endM : length)
+  const stops = seg.stops ?? []
+  const type = feature?.props.allowHalf === false ? 'FULL' : 'HALF'
+  const slot = defaultSlot()
+  if (!slot) {
+    ui.toast('当前周期已经没有可选的占道时间')
+    return
+  }
+  // 新车辆落在当前占道范围的中段点位，不越出这段路
+  const stop = newRoadStop(hi - lo, stops.length, slot.startTime, slot.endTime, type)
+  stop.atM = Math.round(lo + stop.atM)
+  updateSegment(featureId, [...stops, stop])
+  // 新加的车默认就是「当前点位」：地图上直接圈出来，卡片滚到它的行
+  activeStopId.value = stop.id
+}
+
+function patchStop(featureId: string, stopId: string, patch: Partial<RoadStop>): void {
+  const seg = form.value.segments.find((item) => item.featureId === featureId)
+  if (!seg) return
+  updateSegment(featureId, (seg.stops ?? []).map((stop) => (stop.id === stopId ? { ...stop, ...patch } : stop)))
+}
+
+function removeStop(featureId: string, stopId: string): void {
+  const seg = form.value.segments.find((item) => item.featureId === featureId)
+  if (!seg) return
+  const rest = (seg.stops ?? []).filter((stop) => stop.id !== stopId)
+  updateSegment(featureId, rest)
+  // 删的正是当前选中的那台车：顺延到同路段下一台，没有车就清掉高亮
+  if (activeStopId.value === stopId) activeStopId.value = rest[0]?.id ?? null
+}
+
+function onMarkerMove(markerId: string, atM: number): void {
+  const seg = form.value.segments.find((item) => (item.stops ?? []).some((stop) => stop.id === markerId))
+  if (!seg) return
+  // 兜底联动：拖动开始的事件偶尔会丢（合成事件/低端机），落点换了点位就补一次切换
+  if (activeStopId.value !== markerId) focusStop(markerId)
+  patchStop(seg.featureId, markerId, { atM })
+}
+
+function toggleOccupy(seg: FormValue['segments'][number], stop: RoadStop, type: 'FULL' | 'HALF'): void {
+  const feature = map.feature(seg.featureId)
+  if (type === 'HALF' && feature?.props.allowHalf === false) return
+  patchStop(seg.featureId, stop.id, { occupyType: type })
+  const merged = (seg.stops ?? []).map((item) => (item.id === stop.id ? { ...item, occupyType: type } : item))
+  const occupyType = merged.some((item) => item.occupyType === 'FULL') ? 'FULL' : 'HALF'
+  set({
+    segments: form.value.segments.map((item) =>
+      item.featureId === seg.featureId ? { ...item, occupyType, stops: merged } : item,
+    ),
+    defaultOccupy: occupyType,
+  })
+}
+
+/* ------------------------------ 提交 ------------------------------ */
+
+function confirm(): void {
+  if (pending.value) {
+    ui.toast('还有一个占道位置没选道路')
+    activeId.value = null
+    return
+  }
+  if (!form.value.segments.length) {
+    ui.toast('请在地图上选择要占的道路')
+    return
+  }
+  const issue = stopIssue(form.value)
+  if (issue) {
+    ui.toast(issue.message)
+    return
+  }
+  // 回新建页之前把车辆汇总写回单据：占道时间 = 最早开始 ~ 最晚结束，
+  // 占道类型/车辆设备同步刷新，返回后「占道时间」一行即为这份汇总
+  setForm(withStopSummary(form.value))
   router.push(back.value)
 }
 </script>
 
 <template>
   <AppShell title="选择占道位置" :back="back" flush bare>
-    <div class="pick-page">
-      <SegmentPicker
-        :value="form"
-        :conflicts="[]"
-        pick-only
-        show-zoom
-        @update:value="setForm"
-      />
+    <div :class="mapFull ? 'pick-work is-full' : 'pick-work'">
+      <div class="map-stage">
+        <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
+        <button type="button" class="map-full" :aria-pressed="mapFull" @click="mapFull = !mapFull">
+          {{ mapFull ? '退出全屏' : '全屏' }}
+        </button>
+        <SiteMapView
+          ref="mapRef"
+          :selected-ids="form.segments.map((seg) => seg.featureId)"
+          :primary-ids="viewingIds"
+          :slices="slices"
+          :markers="markers"
+          :point-bubbles="pointBubbles"
+          :active-marker-id="activeMarkerId"
+          :tap-locked="mapFull"
+          :show-reset="false"
+          @road-click="addRoad"
+          @marker-move="onMarkerMove"
+          @marker-pick="focusStop"
+        />
+        <div class="vehicle-legend map-legend">
+          <span v-for="name in meta.data.vehicleTypes" :key="name">
+            <i :style="{ background: DEVICE_COLORS[name] || '#6B7785' }" />
+            {{ name }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="!mapFull" class="pick-panel">
+        <div v-if="tabBar" ref="tabBarEl" class="location-pin">
+          <button
+            v-for="seg in form.segments"
+            :key="seg.featureId"
+            :ref="(el) => setTabEl(seg.featureId, el)"
+            type="button"
+            :class="currentRoadId === seg.featureId ? 'on' : ''"
+            :style="{ '--road': colorOf(seg.featureId) }"
+            @click="selectRoad(seg.featureId)"
+          >
+            {{ map.feature(seg.featureId)?.name ?? seg.featureId }}
+          </button>
+          <button v-if="pending" type="button" :class="currentRoadId ? '' : 'on'" @click="selectPending">
+            新占道位置
+          </button>
+        </div>
+
+        <div ref="scrollEl" class="pick-scroll">
+          <p v-if="!form.segments.length && !pending" class="empty">请在地图上选择要占的道路</p>
+          <p v-else-if="pending && !viewingIds.length" class="empty">请在地图上点选这条新的占道道路</p>
+
+          <section
+            v-for="seg in form.segments.filter((item) => viewingIds.includes(item.featureId))"
+            :key="seg.featureId"
+            class="road-card on"
+            :style="{ '--road': colorOf(seg.featureId) }"
+          >
+            <div class="between">
+              <b class="road-name">{{ map.feature(seg.featureId)?.name ?? seg.featureId }}</b>
+              <button type="button" class="text-btn" @click="removeSegment(seg.featureId)">移除</button>
+            </div>
+
+            <div
+              v-for="(stop, index) in seg.stops ?? []"
+              :key="stop.id"
+              :ref="(el) => setStopEl(stop.id, el)"
+              :class="['stop-row', { 'is-active': stop.id === activeStopId }]"
+            >
+              <div class="stop-row-hd">
+                <i :style="{ background: DEVICE_COLORS[stop.type] || '#6B7785' }" />
+                <b>车辆 {{ index + 1 }}</b>
+                <span v-if="stop.id === activeStopId" class="stop-now">当前</span>
+                <button type="button" @click="removeStop(seg.featureId, stop.id)">删除</button>
+              </div>
+              <div class="stop-pair">
+                <select
+                  class="stop-type"
+                  aria-label="车辆类型"
+                  :value="stop.type"
+                  @change="
+                    patchStop(seg.featureId, stop.id, {
+                      type: ($event.target as HTMLSelectElement).value as VehicleType,
+                    })
+                  "
+                >
+                  <option v-for="name in meta.data.vehicleTypes" :key="name">{{ name }}</option>
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  inputmode="numeric"
+                  aria-label="数量"
+                  :value="stop.count"
+                  @input="
+                    patchStop(seg.featureId, stop.id, {
+                      count: Math.max(1, Number(($event.target as HTMLInputElement).value) || 1),
+                    })
+                  "
+                />
+                <span>辆</span>
+                <div class="stop-occupy">
+                  <button
+                    type="button"
+                    :class="stop.occupyType === 'FULL' ? 'on' : ''"
+                    @click="toggleOccupy(seg, stop, 'FULL')"
+                  >
+                    全幅
+                  </button>
+                  <button
+                    type="button"
+                    :class="stop.occupyType === 'HALF' ? 'on' : ''"
+                    :disabled="map.feature(seg.featureId)?.props.allowHalf === false"
+                    @click="toggleOccupy(seg, stop, 'HALF')"
+                  >
+                    半幅
+                  </button>
+                </div>
+              </div>
+              <div class="stop-time">
+                <button
+                  type="button"
+                  class="time-btn"
+                  aria-label="开始时间"
+                  @click="openTimePicker(seg.featureId, stop.id, 'start')"
+                >
+                  {{ timeLabelOf(stop.startTime, 'start') }}
+                </button>
+                <span>至</span>
+                <button
+                  type="button"
+                  class="time-btn"
+                  aria-label="结束时间"
+                  @click="openTimePicker(seg.featureId, stop.id, 'end')"
+                >
+                  {{ timeLabelOf(stop.endTime, 'end') }}
+                </button>
+              </div>
+            </div>
+
+            <button type="button" class="text-btn" @click="addStop(seg.featureId)">+ 添加车辆</button>
+          </section>
+
+          <button type="button" class="btn ghost block" @click="askAdd">增加占道位置</button>
+
+          <!-- 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时间，
+               与上方卡片同源（同一份 form.segments），返回新建页后也一致 -->
+          <section class="block pick-summary">
+            <h3>占道信息汇总</h3>
+            <p v-if="form.date" class="summary-period">
+              申请时段 {{ shiftWindowText(form.date) }}
+            </p>
+            <p v-if="!summaryRows.length" class="hint">还没有占道信息</p>
+            <div
+              v-for="row in summaryRows"
+              :key="row.featureId"
+              class="point-road"
+              :style="{ '--road': colorOf(row.featureId) }"
+            >
+              <b>{{ row.name }}</b>
+              <p v-for="stop in row.stops" :key="stop.id" class="stop-line">
+                <b>{{ stop.type || '未选类型' }}</b>
+                <span>
+                  <em :class="['occupy-tag', stop.occupyType === 'FULL' ? 'full' : 'half']">
+                    {{ stop.occupyType === 'FULL' ? '全幅' : '半幅' }}
+                  </em>
+                  · {{ stop.count }} 辆 · {{ stop.timeText }}
+                </span>
+              </p>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
+
+    <TimeWheelPicker
+      :open="Boolean(timePicker)"
+      :title="pickerTitle"
+      :hint="pickerHint"
+      :choices="pickerChoices"
+      :value="pickerValue"
+      @close="timePicker = null"
+      @confirm="applyPickedTime"
+    />
 
     <template #action>
       <button type="button" class="btn primary" @click="confirm">确定</button>

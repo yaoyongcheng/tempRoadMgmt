@@ -18,6 +18,7 @@ import { occupyText, roadLengthM } from '@/utils/format'
 import { makeSegment, step1Issue, step2Issue } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
 import { shareOverviewPng } from '@/utils/shareMap'
+import { roadBandWidth } from '@/utils/roadBand'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import ApplyFields from '@/components/ui/ApplyFields.vue'
@@ -313,6 +314,7 @@ function startCreate(feature: MapFeature): void {
     reason: '',
     purpose: '材料堆放',
     date: date.value,
+    endDate: '',
     startTime,
     endTime,
     defaultOccupy: type,
@@ -411,7 +413,8 @@ async function share(): Promise<void> {
       {
         points: feature.geometry.points,
         color,
-        wide: tone !== 'free' && Boolean(tone),
+        // 与底图绿带等宽（主路 4 / 支路 2.4），分享图和页面/PDF 保持同一口径
+        band: roadBandWidth(feature.props?.width),
       },
     ]
   })
@@ -520,9 +523,10 @@ async function share(): Promise<void> {
       角标数字是该路段的占道单数。点路段展开信息，再点气泡查看详情。
     </p>
 
+    <!-- 信息窗标题不再带路名：地图相关的弹窗里一律不出现道路名称 -->
     <BottomSheet
       :open="sheetOpen && Boolean(road) && !creating"
-      :title="road?.name || ''"
+      title="占道详情"
       @close="closeRoad"
     >
       <p class="hint">当前着色 {{ toneLabel(roadState?.tone) }}</p>
@@ -583,12 +587,12 @@ async function share(): Promise<void> {
 
     <BottomSheet
       :open="Boolean(creating && road)"
-      :title="road ? `新增占道 · ${road.name}` : '新增占道'"
+      title="新增占道"
       @close="creating = null"
     >
       <template v-if="creating && road">
         <p class="range-text">
-          {{ road.name }} 里程 0–{{ roadLengthM(road) }}m · {{ occupyText(creating.defaultOccupy) }}
+          里程 0–{{ roadLengthM(road) }}m · {{ occupyText(creating.defaultOccupy) }}
         </p>
         <DualRange
           v-if="creating.segments[0]"

@@ -36,7 +36,7 @@ type Side = Pick<Application, 'id' | 'date' | 'startTime' | 'endTime' | 'segment
 }
 
 export function isOpenStatus(status: Application['status']): boolean {
-  return status === 'PENDING' || status === 'APPROVED'
+  return status === 'PENDING' || status === 'SITE_PENDING' || status === 'APPROVED'
 }
 
 function typeOn(side: Side, featureId: string): OccupyType | null {

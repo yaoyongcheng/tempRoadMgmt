@@ -1,13 +1,13 @@
 /** 角色：劳务分包 / 项目管理人员（场保部） */
-export type Role = 'LABOR' | 'MANAGER'
+export type Role = 'LABOR' | 'AREA_MANAGER' | 'MANAGER'
 
 /** 占道方式：全幅 / 半幅 */
 export type OccupyType = 'FULL' | 'HALF'
 
 /** 单据状态：草稿 / 待审批 / 已通过 / 已驳回 / 已完成 */
-export type AppStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED'
+export type AppStatus = 'DRAFT' | 'PENDING' | 'SITE_PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED'
 
-export type VehicleType = '汽车吊' | '天泵' | '随车吊' | '地泵' | '混凝土泵车' | '其他'
+export type VehicleType = '汽车吊' | '天泵' | '随车吊' | '地泵' | '登高车' | '混凝土泵车' | '其他'
 
 export type SafetyMeasure =
   | '交通警示标志'
@@ -56,6 +56,10 @@ export interface MapFeature {
   props: {
     width?: number
     allowHalf?: boolean
+    /** 兜底路名（原「场内道路 N」）绑定的建筑名；源系统自带路名的路段没有这个字段 */
+    buildingName?: string
+    /** 路名来源：source=源系统注记 / building=按最近建筑生成 / fallback=未绑定，保留兜底名 */
+    nameSource?: 'source' | 'building' | 'fallback'
   }
 }
 
@@ -85,6 +89,19 @@ export interface MapLabel {
   h: number
 }
 
+/** 路段上的一台车（车辆点位）：设计稿把车辆挂在路段下，各自带时段与占道方式 */
+export interface RoadStop {
+  id: string
+  type: VehicleType | ''
+  count: number
+  startTime: string
+  endTime: string
+  occupyType: OccupyType
+  /** 沿路段里程（米），决定地图上的车辆图元位置 */
+  atM: number
+  note?: string
+}
+
 export interface OccupySegment {
   featureId: string
   /** 后端回传的路段名：源系统道路与本地旧表都能给出，避免地图里查不到时退化成 id */
@@ -93,12 +110,20 @@ export interface OccupySegment {
   startM: number
   endM: number
   occupyType: OccupyType
+  /** 该路段上的车辆；旧的申请级单据没有这个字段 */
+  stops?: RoadStop[]
 }
 
 export interface VehicleLine {
   type: VehicleType | ''
   count: number
   note?: string
+  /** 下列字段来自「按路段录入」的车辆，旧数据都为空 */
+  featureId?: string
+  startTime?: string
+  endTime?: string
+  occupyType?: OccupyType
+  atM?: number
 }
 
 export interface HistoryChange {
@@ -157,6 +182,8 @@ export interface Application {
   reason: string
   purpose: Purpose
   date: string
+  /** 跨日时段的结束日期；旧接口没有该字段 */
+  applyEndDate?: string
   startTime: string
   endTime: string
   defaultOccupy: OccupyType
@@ -173,6 +200,9 @@ export interface Application {
   createdAt: string
   updatedAt: string
   submittedAt?: string
+  /** 片区经理审批（第一级） */
+  areaApproval?: ApprovalInfo
+  /** 场保部审批（第二级） */
   approval?: ApprovalInfo
   history: HistoryEntry[]
   /** 摘要字段：服务端已拼好的占道类型 / 道路名 / 时段文案 */
@@ -194,6 +224,8 @@ export interface FormValue {
   reason: string
   purpose: Purpose | ''
   date: string
+  /** 跨日时段的结束日期；空串表示当日单据 */
+  endDate: string
   startTime: string
   endTime: string
   defaultOccupy: OccupyType | ''
@@ -201,34 +233,6 @@ export interface FormValue {
   vehicles: VehicleLine[]
   safety: SafetyMeasure[]
   remark: string
-}
-
-export type ComplaintStatus = 'SUBMITTED' | 'REPLIED'
-
-export interface ComplaintReply {
-  operator: string
-  dept: string
-  time: string
-  opinion: string
-}
-
-export interface Complaint {
-  id: string
-  appId: string
-  appCode: string
-  ownerId: string
-  applicantUnit: string
-  contact: string
-  phone: string
-  roadText: string
-  date: string
-  startTime: string
-  endTime: string
-  reason: string
-  photos: string[]
-  createdAt: string
-  status: ComplaintStatus
-  reply?: ComplaintReply
 }
 
 export interface DraftState {
@@ -254,7 +258,6 @@ export interface MetaData {
   rejectPresets: string[]
   occupyTypes: { value: OccupyType; label: string }[]
   statuses: { value: AppStatus; label: string }[]
-  complaintStatuses: { value: ComplaintStatus; label: string }[]
   maxSegments: number
   maxSubmitSegments: number
   minSegmentMeters: number
@@ -263,7 +266,7 @@ export interface MetaData {
   deadline: string
 }
 
-export const VEHICLE_TYPES: VehicleType[] = ['汽车吊', '天泵', '随车吊', '地泵', '混凝土泵车', '其他']
+export const VEHICLE_TYPES: VehicleType[] = ['汽车吊', '天泵', '随车吊', '地泵', '登高车', '其他']
 
 export const SAFETY_OPTIONS: SafetyMeasure[] = [
   '交通警示标志',
@@ -291,6 +294,8 @@ export const DEVICE_COLORS: Record<string, string> = {
   天泵: '#EA580C',
   随车吊: '#059669',
   地泵: '#7C3AED',
+  登高车: '#DB2777',
+  // 历史单据里出现过的类型，保留配色
   混凝土泵车: '#C4476A',
   其他: '#6B7785',
 }

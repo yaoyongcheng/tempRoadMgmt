@@ -291,6 +291,59 @@ min-width:0;
 font-weight:500;
 color:#3d4d66;
 overflow-wrap:anywhere}
+/* 占道信息汇总：列表卡片 / 详情页 / 选段页共用（路段名按 --road 取色，车辆行一行到底） */
+.apply-card .occupy-summary{
+margin-top:2px}
+.apply-card .occupy-summary .apply-row{
+margin-top:0}
+.apply-card .point-road>b{
+margin-top:8px}
+.apply-card .stop-line{
+align-items:center}
+.point-road+.point-road{
+margin-top:10px;
+padding-top:10px;
+border-top:1px dashed #d5deea}
+.point-road>b{
+display:block;
+margin:0 0 4px;
+font-size:13px;
+color:var(--road,#163a86)}
+.stop-line{
+display:flex;
+align-items:center;
+flex-wrap:nowrap;
+gap:4px;
+margin:4px 0;
+font-size:12px;
+line-height:18px;
+white-space:nowrap}
+.stop-line b{
+flex:none;
+font-weight:650;
+line-height:18px;
+white-space:nowrap}
+.stop-line span{
+flex:none;
+color:#3d4d66;
+line-height:18px;
+white-space:nowrap}
+.stop-line .occupy-tag{
+display:inline-block;
+margin:0;
+padding:0 4px;
+border-radius:4px;
+font-style:normal;
+font-weight:700;
+font-size:11px;
+line-height:16px;
+vertical-align:1px}
+.stop-line .occupy-tag.half{
+background:#ffe8a8;
+color:#6b4a00}
+.stop-line .occupy-tag.full{
+background:#f8d5d5;
+color:#b42318}
 .list-search{
 display:flex;
 align-items:center;
@@ -334,24 +387,6 @@ font-size:13px}
 background:var(--primary);
 color:#fff;
 font-weight:700}
-.filter-btn{
-margin-left:auto;
-flex:none;
-display:inline-flex;
-align-items:center;
-gap:2px;
-min-height:32px;
-border:0;
-background:transparent;
-color:#5c6b80;
-font-size:13px}
-.filter-btn.on{
-color:var(--primary);
-font-weight:700}
-.filter-label{
-margin:12px 0 8px;
-color:#5c6b80;
-font-size:13px}
 .sheet .status-pills{
 margin-bottom:4px}
 .sheet .btn.block{
@@ -418,6 +453,23 @@ color:var(--sub)}
 color:var(--hint);
 font-size:12px;
 margin:6px 0}
+/* 审批记录节点（设计稿 .approval-node）：部门/动作蓝色标题 + 结论 + 操作人与时间 */
+.approval-node{
+padding:8px 0}
+.approval-node + .approval-node{
+border-top:1px solid var(--line)}
+.approval-node b{
+display:block;
+color:var(--primary);
+font-size:13px}
+.approval-node p{
+margin:4px 0;
+color:var(--text);
+font-size:13px}
+.approval-node span{
+display:block;
+color:#5c6b82;
+font-size:12px}
 .hint.warn{
 color:#9a6408}
 .tag,.flag{
@@ -633,6 +685,36 @@ line-height:1}
 .form-row.stack{
 flex-direction:column;
 align-items:stretch}
+/* 只读字段：账号带出的单位 / 联系人 / 电话，以及锁定的占道日期，右侧灰底块与输入框同高 */
+.field-lock{
+flex:1;
+max-width:196px;
+margin-left:auto;
+min-height:36px;
+padding:6px 10px;
+border-radius:8px;
+background:#f3f6fb;
+color:#1e2a44;
+font-size:14px;
+font-weight:600;
+line-height:24px;
+text-align:right;
+overflow-wrap:anywhere}
+/* 占道时段是两行取值：上一行时段窗口，下一行时长 */
+.form-pick.shift-pick{
+max-width:74%;
+align-items:center}
+.form-pick.shift-pick>span{
+display:flex;
+flex-direction:column;
+align-items:flex-end;
+gap:1px;
+font-weight:650;
+line-height:1.35}
+.form-pick.shift-pick>span em{
+font-size:12px;
+font-weight:500;
+color:#8b95a8}
 .form-sheet input,.form-sheet select,.form-sheet textarea{
 width:auto;
 flex:1;
@@ -689,13 +771,24 @@ margin-top:8px}
 height:220px}
 .form-block .vehicle-row{
 margin-top:8px}
+.form-block .check-grid{
+margin-top:10px}
 .form-block .check{
-color:#1e2a44;
-background:#f3f6fb}
+color:#5c6b82;
+background:#f3f6fb;
+border:1.5px solid #d5deea;
+min-height:40px;
+padding:0 12px;
+border-radius:8px}
 .form-block .check.on{
-background:#e7f0ff;
-color:#2457d6;
-font-weight:700}
+background:#2457d6;
+color:#fff;
+border-color:#2457d6;
+font-weight:700;
+box-shadow:0 2px 8px #2457d647}
+.form-block .check.on:before{
+content:"\2713";
+margin-right:4px}
 .form,.field{
 min-width:0}
 .field{
@@ -703,6 +796,11 @@ display:flex;
 flex-direction:column;
 gap:6px;
 margin:10px 0}
+/* 只读取值与标签同一行（占道时段面板里的占道日期） */
+.field.row{
+flex-direction:row;
+align-items:center;
+gap:12px}
 .field>span,.kv span,.paper-row span{
 font-size:12px;
 color:var(--sub)}
@@ -807,14 +905,15 @@ height:150px;
 margin:8px 0}
 .detail-map{
 height:auto;
+aspect-ratio:400 / 520;
 margin:8px 0;
 border-radius:12px;
 overflow:hidden;
 background:#edeff2}
 .detail-map .map-block{
-height:auto}
+height:100%}
 .detail-map .map-viewport{
-height:auto}
+height:100%}
 .edit-map{
 margin-top:8px}
 .seg-list{
@@ -853,6 +952,25 @@ min-height:0;
 overflow:hidden;
 position:relative;
 touch-action:none}
+/*
+ * 触摸策略要落到**每个子元素**上：Safari 判断一次双指手势时看的是触点所在元素的
+ * touch-action，父元素设了 none 不算数。气泡(.pin-bubble)为了吃掉点击设了
+ * pointer-events:auto，它自己的 touch-action 还是默认 auto —— 手指落在气泡上再放
+ * 第二指，Safari 就把这次双指当成页面缩放，随即给页面发 pointercancel，
+ * 地图捏合当场断掉（表现就是「有时能缩、有时只平移」）。整棵子树统一 none 之后，
+ * 任何时候落指都是地图自己的手势。
+ */
+.map-viewport *{
+touch-action:none}
+/*
+ * 只读地图（表单/列表里的缩略图，没有 .is-live）自己不做任何手势，
+ * 所以把纵向滚动还给系统：手指在上面滑，页面照常滚。
+ * 可交互地图仍然整棵子树 none —— 它的平移/缩放由 JS 接管，
+ * 到边界后的滚动交接也在 JS 里完成（见 SiteMapView 的 handoffScroll）。
+ */
+.map-viewport:not(.is-live),
+.map-viewport:not(.is-live) *{
+touch-action:pan-y}
 .map-transform{
 width:100%;
 height:100%;
@@ -936,8 +1054,6 @@ height:16px}
 border-radius:2px}
 .map-reset{
 position:absolute;
-left:8px;
-bottom:8px;
 z-index:3;
 min-height:34px;
 border:0;
@@ -947,6 +1063,17 @@ color:var(--primary);
 padding:0 10px;
 font-size:12px;
 box-shadow:0 4px 12px #14285029}
+/* 左下角：选段页等「缩放后才出现」的全图按钮 */
+.map-reset.is-left-bottom{
+left:8px;
+bottom:8px}
+/* 左上角：详情页按设计稿常显的复位按钮 */
+.map-reset.is-left-top{
+left:8px;
+top:8px;
+font-weight:700;
+color:#1e2a44;
+box-shadow:0 4px 12px rgba(20,40,80,.16)}
 /* 缩放控件：右下角竖排白卡，按住可连续缩放 */
 .map-zoom{
 position:absolute;

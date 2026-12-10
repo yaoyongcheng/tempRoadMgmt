@@ -3,13 +3,24 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { MapFeature, RoadTone } from '@/types'
 import { ROAD_HEX, DEVICE_COLORS } from '@/types'
 import { useMapStore } from '@/stores/map'
-import { distanceToPolyline, pointAlong, polylineMid, sliceByMeters, trimEnds } from '@/utils/geometry'
+import { distanceToPolyline, pointAlong, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
+import { layoutBubbles, type BubbleSpec } from '@/utils/bubbleLayout'
+import { roadBandWidth } from '@/utils/roadBand'
+import { bubbleParts, type BubbleTextPart } from '@/utils/bubbleText'
 import VehicleGlyph from './VehicleGlyph.vue'
 import type { MapBubble, MapSlice } from './types'
 
 const props = withDefaults(
   defineProps<{
     colorMap?: Record<string, RoadTone>
+    /**
+     * 指定路段的高亮色（featureId → 十六进制色）。
+     *
+     * 详情页用它给每条路段上「和导出 PDF 一样的颜色」：PDF 里路段颜色按
+     * segments 顺序取自 ROAD_PALETTE（见 roadColorsFor），页面上若统一涂蓝，
+     * 同一张单在两个地方就是两套配色。传了颜色的路段优先按这里的颜色画。
+     */
+    roadColors?: Record<string, string>
     selectedIds?: string[]
     conflictIds?: string[]
     primaryIds?: string[]
@@ -20,10 +31,53 @@ const props = withDefaults(
     bubbles?: MapBubble[]
     /** 气泡右下角的操作提示（总图用来提示「点气泡看详情」） */
     bubbleHint?: string
+    /**
+     * 车辆点位：沿路段里程定位，可拖动调整。
+     * minM / maxM 限定可拖动的里程区间（选段页把它锁在当前占道路段范围内）。
+     */
+    markers?: {
+      id: string
+      featureId: string
+      atM: number
+      color: string
+      /** 点位角标（如序号 1、2），只做展示，不参与命中 */
+      label?: string
+      minM?: number
+      maxM?: number
+    }[]
+    /** 点位能否拖动：详情页只看不改，关掉后按在点位上依然是平移地图 */
+    markerDraggable?: boolean
+    /**
+     * 当前选中的点位：画一圈高亮环表示「卡片正在显示这个点」。
+     * 由页面持有（点位 → 卡片联动），组件只负责画，不自己记住选中态。
+     */
+    activeMarkerId?: string
+    /**
+     * 锁定点选：屏蔽「点路段」「点气泡」，只保留拖动点位、平移地图、缩放。
+     * 选段页全屏时用，避免看着气泡时误点又加进一条路段。
+     */
+    tapLocked?: boolean
+    /**
+     * 跟着车辆点位走的气泡（选段页全屏时用）：位置由点位屏幕坐标现算，
+     * 点位拖动时气泡实时跟随，并按避让规则自动选边。
+     */
+    pointBubbles?: {
+      id: string
+      color: string
+      title: string
+      subtitle: string
+    }[]
     interactive?: boolean
     showLegend?: boolean
     showConflictLegend?: boolean
     showZoom?: boolean
+    /** 缩放后左下角的「全图」按钮：页面自己提供了复位入口时可关掉，避免两个复位按钮并存 */
+    showReset?: boolean
+    /**
+     * 复位按钮位置：设计稿详情页放在左上角并常显（`left-top`），
+     * 选段页等沿用左下角、只在缩放过之后出现（`left-bottom`）。
+     */
+    resetAlign?: 'left-bottom' | 'left-top'
   }>(),
   {
     selectedIds: () => [],
@@ -34,19 +88,38 @@ const props = withDefaults(
     slices: () => [],
     badges: () => [],
     bubbles: () => [],
+    markers: () => [],
+    pointBubbles: () => [],
+    markerDraggable: true,
+    tapLocked: false,
+    activeMarkerId: '',
     bubbleHint: '',
     interactive: true,
     showLegend: false,
     showConflictLegend: true,
     showZoom: false,
+    showReset: true,
+    resetAlign: 'left-bottom',
   },
 )
 
-const emit = defineEmits<{ roadClick: [id: string]; bubbleClick: [id: string] }>()
+const emit = defineEmits<{
+  roadClick: [id: string]
+  bubbleClick: [id: string]
+  markerMove: [id: string, atM: number]
+  /**
+   * 按/点在某个点位上：页面据此把下方卡片切到该点所属的路段与车辆。
+   * 按下即触发（不等抬手），手指一落卡片就跟着换，联动没有延迟。
+   */
+  markerPick: [id: string, featureId: string]
+}>()
 
 const map = useMapStore()
 const viewport = ref<HTMLDivElement | null>(null)
 let resizeObserver: ResizeObserver | null = null
+/** 容器尺寸同步（含 iOS 地址栏收起后的重排），卸载时置空 */
+let syncViewport: (() => void) | null = null
+let viewportListener: (() => void) | null = null
 const svgRef = ref<SVGSVGElement | null>(null)
 
 const tf = reactive({ x: 0, y: 0, s: 1 })
@@ -70,6 +143,34 @@ const gesture = {
   lastTapY: 0,
   /** 上一次抬起是否命中了路段/气泡：命中后不把第二次点击当成双击缩放 */
   lastTapHit: false,
+  /** 正在拖动的车辆点位（拖动期间不平移地图） */
+  marker: null as { id: string; featureId: string } | null,
+  /** 本次手势对应的外层滚动容器：地图顶到边界后，剩余位移交给它 */
+  scroller: null as HTMLElement | null,
+}
+
+/**
+ * 双指捏合状态（走触摸事件，不走 Pointer Events）。
+ *
+ * iOS 18 Safari 上「偶发捏合不缩放」是三层原因叠出来的：
+ *
+ * 1. Safari 判断一次手势时看的是**触点所在的元素**的 touch-action。气泡（.pin-bubble）
+ *    为了吃掉点击设了 pointer-events:auto，它自己的 touch-action 还是默认的 auto，
+ *    手指先落在气泡上再放第二指时，Safari 会把这次双指当成页面缩放，随即对页面发
+ *    pointercancel，地图的捏合当场断掉——所以表现成「有时能缩、有时只平移」。
+ *    CSS 已把 .map-viewport 整个子树统一成 touch-action:none（见 base.css）。
+ * 2. iOS 一直忽略 user-scalable=no（无障碍策略），页面本身仍可被双指放大；只靠
+ *    touch-action 在个别版本上仍会被系统手势抢先。所以这里用非被动的 touchstart /
+ *    touchmove 在多指时 preventDefault，并拦掉 WebKit 私有的 gesturestart，
+ *    双指根本不会升级成页面缩放。
+ * 3. iOS 的隐式指针捕获会让第二根手指的 pointermove 时有时无，pointers 里凑不齐两个
+ *    指针就捏不动。所以捏合改用触摸事件直接算，Pointer Events 只管单指平移和拖点位。
+ */
+const touchPinch = {
+  active: false,
+  dist: 0,
+  mid: { x: 0, y: 0 },
+  rect: null as DOMRect | null,
 }
 
 /**
@@ -84,7 +185,8 @@ function tapSlop(): number {
 }
 const velocity = { x: 0, y: 0 }
 
-const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵']
+/** 图例车辆类型：与字典保持同一口径（登高车为设计稿新增，其他为兜底类型） */
+const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵', '登高车', '其他']
 
 const roads = computed(() => map.roads)
 
@@ -104,28 +206,15 @@ const viewBoxSize = computed(() => ({ w: viewBoxValue.value.w, h: viewBoxValue.v
 const unit = computed(() => viewBoxSize.value.w / 400)
 
 /**
- * 底图道路带宽度（视口单位），与后端 MapProjector 画的绿带逐像素对齐：
- * 主路「外圈 4 / 内圈 3.2」，支路「外圈 2.4 / 内圈 1.6」（8m 以上算主路）。
+ * 底图道路带宽度（视口单位），与后端 MapProjector 画的绿带逐像素对齐。
  *
- * 占道色块用「外圈宽度」，正好等于底图那条绿带的宽度：色块就是这条路本身，
- * 不再在内圈基础上再加 1.2~1.6 把整条带子连同外圈一起盖掉、宽出路面。
+ * 所有叠在路面上的高亮——占道色块、选中蓝线、冲突红虚线——线宽都取「路带完整宽度」
+ * （见 roadBand.ts），正好等于底图那条绿带的宽度：高亮就是这条路本身，
+ * 不会宽出一圈把两侧底图（建筑名、用地边界）压掉，也不会细到露出绿边。
  * 端点用平头并各内缩半个笔宽，色块停在路口中心线以内，不会探出去半截。
  */
-const BAND_INNER_MAIN = 3.2
-const BAND_INNER_MINOR = 1.6
-const BAND_OUTER_MAIN = 4
-const BAND_OUTER_MINOR = 2.4
-
-function bandWidth(road: MapFeature, outer = false): number {
-  const main = (road.props?.width ?? 0) >= 7
-  const base = outer
-    ? main
-      ? BAND_OUTER_MAIN
-      : BAND_OUTER_MINOR
-    : main
-      ? BAND_INNER_MAIN
-      : BAND_INNER_MINOR
-  return base * unit.value
+function bandWidth(road: MapFeature): number {
+  return roadBandWidth(road.props?.width) * unit.value
 }
 
 /** 已经有占道色块（slices）的路段，色块本身就是高亮，不必再铺一层蓝/红描边 */
@@ -134,6 +223,9 @@ const sliceIds = computed(() => new Set(props.slices.map((item) => item.featureI
 /**
  * 只有「需要着色」的路才画在底图上层：
  * 不占道的路交给底图自己的浅绿路网，避免整片深绿条糊住厂区。
+ *
+ * 线宽一律等于路带宽度：主路 4 / 支路 2.4 个图幅单位。
+ * 颜色分工不变——主选/选中蓝、冲突红、全半幅色，只把线宽收回到绿道宽度。
  */
 function toneStroke(road: MapFeature): { stroke: string; width: number } | null {
   if (sliceIds.value.has(road.id)) return null
@@ -141,11 +233,14 @@ function toneStroke(road: MapFeature): { stroke: string; width: number } | null 
   const primary = props.primaryIds.includes(road.id)
   const conflict = props.conflictIds.includes(road.id)
   const tone = props.colorMap?.[road.id]
-  const outer = bandWidth(road, true)
-  if (primary) return { stroke: '#0F3D91', width: outer + 1.2 * unit.value }
-  if (conflict) return { stroke: ROAD_HEX.conflict, width: outer + 1 * unit.value }
-  if (tone && tone !== 'free') return { stroke: ROAD_HEX[tone], width: outer }
-  if (picked) return { stroke: '#0F3D91', width: outer + 1.2 * unit.value }
+  const custom = props.roadColors?.[road.id]
+  const width = bandWidth(road)
+  // 页面指定了颜色（详情页：与 PDF 同一套按路段取色）就照它画，不再统一涂蓝
+  if (custom) return { stroke: custom, width }
+  if (primary) return { stroke: '#0F3D91', width }
+  if (conflict) return { stroke: ROAD_HEX.conflict, width }
+  if (tone && tone !== 'free') return { stroke: ROAD_HEX[tone], width }
+  if (picked) return { stroke: '#0F3D91', width }
   return null
 }
 
@@ -162,70 +257,23 @@ const roadShapes = computed(() =>
       if (road.geometry.kind !== 'polyline') return null
       const stroke = toneStroke(road)
       if (!stroke) return null
-      const halo = props.selectedIds.includes(road.id) && !props.colorMap?.[road.id]
-      const haloWidth = bandWidth(road, true)
       return {
         id: road.id,
         points: strokePoints(road.geometry.points, stroke.width),
         stroke: stroke.stroke,
         width: stroke.width,
-        halo,
-        haloPoints: halo
-          ? strokePoints(road.geometry.points, haloWidth)
-          : '',
-        haloWidth,
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item)),
 )
 
 /**
- * 路段小字：选中的那条标全名，并且垫一层白底，
- * 避免和底图上的建筑名叠在一起看不清。
+ * 地图内不显示任何路名/注记。
+ *
+ * 原来这里会给选中的路段在中点压一块白底小字（整条路的全名），
+ * 现在一律不画：选中态只靠道路本身的描边高亮、光晕和色块表达，
+ * 路名信息留在页面上的卡片/面板里（非地图组件不受影响）。
  */
-const pieceLabels = computed(() => {
-  const withBubble = new Set(props.bubbles.map((item) => item.featureId))
-  const list = roads.value
-    .filter(
-      (road) =>
-        road.geometry.kind === 'polyline' &&
-        !withBubble.has(road.id) &&
-        props.selectedIds.includes(road.id),
-    )
-    .map((road) => {
-      const geom = road.geometry
-      if (geom.kind !== 'polyline') return null
-      const mid = polylineMid(geom.points)
-      const size = 7.6 * unit.value
-      const w = Math.max(30, road.name.length * size + 10) * unit.value
-      return {
-        id: road.id,
-        name: road.name,
-        x: Math.min(Math.max(mid[0], w / 2 + 3), viewBoxSize.value.w - w / 2 - 3),
-        y: Math.max(mid[1] - 9 * unit.value, 12 * unit.value),
-        w,
-        h: 12 * unit.value,
-        size,
-      }
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-
-  // 多段同时选中时标签会叠在一起，简单往上错开
-  for (let i = 0; i < list.length; i += 1) {
-    for (let pass = 0; pass < 6; pass += 1) {
-      const hit = list
-        .slice(0, i)
-        .find(
-          (other) =>
-            Math.abs(other.x - list[i].x) < (other.w + list[i].w) / 2 + 2 &&
-            Math.abs(other.y - list[i].y) < Math.max(other.h, list[i].h) + 2,
-        )
-      if (!hit) break
-      list[i].y = Math.max(hit.y - list[i].h - 2, 12 * unit.value)
-    }
-  }
-  return list
-})
 
 /** 角标宽度估算：中文按 11px、其余按 6.6px，再加内边距 */
 function badgeWidth(text: string): number {
@@ -326,7 +374,7 @@ const dashedViews = computed(() => {
     .map((id) => {
       const road = roads.value.find((item) => item.id === id)
       if (!road || road.geometry.kind !== 'polyline') return null
-      const width = bandWidth(road, true)
+      const width = bandWidth(road)
       return {
         id,
         width,
@@ -334,6 +382,55 @@ const dashedViews = computed(() => {
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
+})
+
+const markerViews = computed(() =>
+  props.markers
+    .map((marker) => {
+      const road = roads.value.find((item) => item.id === marker.featureId)
+      if (!road || road.geometry.kind !== 'polyline') return null
+      const lengthM = road.geometry.lengthM || 0
+      // 把里程夹在允许区间内再算比例：数据里残留的越界点位也不会画到路段外面
+      const atM = clampMarkerM(marker, lengthM)
+      const ratio = lengthM > 0 ? atM / lengthM : 0
+      const [x, y] = pointAlong(road.geometry.points, ratio)
+      return {
+        ...marker,
+        x,
+        y,
+        r: 4.4 * unit.value,
+        // 选中态由页面传入：卡片正在展示哪个点，地图上就圈哪个点
+        active: Boolean(props.activeMarkerId) && marker.id === props.activeMarkerId,
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+)
+
+/** 点位的可拖动里程区间：默认整条路，选段页会传入当前占道范围 */
+function clampMarkerM(marker: { atM: number; minM?: number; maxM?: number }, lengthM: number): number {
+  const lo = Math.max(0, marker.minM ?? 0)
+  const hiRaw = marker.maxM ?? lengthM
+  const hi = Math.max(lo, Math.min(hiRaw, lengthM || hiRaw))
+  return Math.min(Math.max(marker.atM, lo), hi)
+}
+
+/**
+ * 点位序号角标：和建筑名/路段角标一样走屏幕坐标，字号固定像素，
+ * 位置每帧按 tf 现算，缩放时只挪位置不拉大字，放到最大也不发虚。
+ */
+const markerBadges = computed(() => {
+  const { k, padX, padY } = bldBase.value
+  const scale = k * tf.s
+  return markerViews.value
+    .filter((marker) => marker.label)
+    .map((marker) => ({
+      id: marker.id,
+      text: marker.label as string,
+      color: marker.color,
+      left: `${tf.x + tf.s * (padX + marker.x * k)}px`,
+      // 悬在点位上方：点位半径按当前缩放换算成屏幕像素
+      top: `${tf.y + tf.s * (padY + marker.y * k) - (marker.r * scale + 3)}px`,
+    }))
 })
 
 const sliceViews = computed(() =>
@@ -347,7 +444,7 @@ const sliceViews = computed(() =>
         slice.startM,
         slice.endM,
       )
-      const width = bandWidth(road, true)
+      const width = bandWidth(road)
       return {
         key: `${slice.featureId}-${slice.startM}-${slice.endM}-${slice.color}-${index}`,
         points: strokePoints(part, width),
@@ -489,6 +586,26 @@ function bldLabelStyle(label: { x: number; y: number }): Record<string, string> 
   }
 }
 
+/** 市政路名（武威路 / 黄金园路辅路 / 黄金园路）的字号：同样是屏幕像素，放大不发虚 */
+const ROAD_FONT_PX = 9
+
+/**
+ * 三条市政路名的屏幕位置。
+ *
+ * 与建筑名同一套换算：底图 viewBox 坐标 → 屏幕坐标，跟着 tf 走；文字按沿路角度
+ * 旋转（屏幕坐标系与 viewBox 同向，角度可直接用），字号固定，缩放只挪位置。
+ */
+const ctxRoadLabels = computed(() => {
+  const { k, padX, padY } = bldBase.value
+  return map.roadLabels.map((label) => ({
+    key: `${label.name}-${label.x}-${label.y}`,
+    name: label.name,
+    angle: label.angle,
+    left: tf.x + tf.s * (padX + label.x * k),
+    top: tf.y + tf.s * (padY + label.y * k),
+  }))
+})
+
 
 interface BubbleView {
   key: string
@@ -498,6 +615,9 @@ interface BubbleView {
   h: number
   title: string
   subtitle: string
+  /** 标题 / 副标题切好的片段：只有时间与全幅/半幅是高亮段 */
+  titleParts: BubbleTextPart[]
+  subParts: BubbleTextPart[]
   hint: string
   color: string
 }
@@ -513,7 +633,12 @@ const bubbleViews = computed<BubbleView[]>(() => {
   const { k, padX, padY } = bldBase.value
   const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
   const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
-  const list: BubbleView[] = []
+  const items: {
+    view: BubbleView
+    ax: number
+    ay: number
+    tangent: [number, number]
+  }[] = []
   for (const bubble of props.bubbles) {
     const road = roads.value.find((item) => item.id === bubble.featureId)
     if (!road || road.geometry.kind !== 'polyline' || !bubble.lines.length) continue
@@ -525,50 +650,288 @@ const bubbleViews = computed<BubbleView[]>(() => {
     const more = bubble.lines.length > 1 ? ` 等${bubble.lines.length}单` : ''
     const title = `${first.unit}  ${first.occupy}  ${first.time}${more}`
     const subtitle = `${vehicles} · ${first.detail}`
-    const w = Math.min(262, Math.max(138, Math.max(bubbleTextWidth(title, 10), bubbleTextWidth(subtitle, 9)) + 20))
-    // 高度按「行数 × 行高 + 上下内边距」定，和 CSS 里的字号行高对齐，免得文字被裁
-    const h = props.bubbleHint ? 52 : 38
-    list.push({
-      key: bubble.featureId,
-      left: Math.min(Math.max(ax - w / 2, 4), Math.max(4, vw - 4 - w)),
-      top: Math.min(Math.max(ay - h - 12, 4), Math.max(4, vh - 4 - h)),
-      w,
-      h,
-      title,
-      subtitle,
-      hint: props.bubbleHint,
-      color: ROAD_HEX[bubble.tone] || '#0F3D91',
+    // 宽度按实测文字定（标题 600 / 副标题 400），但不超过可视区；超宽时文字折行
+    const cap = Math.max(150, vw - 16)
+    const chrome = BUBBLE_PAD_X * 2 + BUBBLE_BORDER * 2 + 1
+    const w = Math.min(
+      262,
+      cap,
+      Math.max(138, Math.ceil(Math.max(bubbleTextWidth(title, 10, 600), bubbleTextWidth(subtitle, 9, 400)) + chrome)),
+    )
+    // 高度按「实际折出来的行数 × 行高 + 内边距 + 描边」算，和 CSS 严格对齐，文字不会被裁
+    const inner = w - BUBBLE_PAD_X * 2 - BUBBLE_BORDER * 2
+    const lines =
+      textLines(title, 10, inner, 600) +
+      textLines(subtitle, 9, inner, 400) +
+      (props.bubbleHint ? 1 : 0)
+    const h = Math.max(
+      props.bubbleHint ? 52 : 38,
+      Math.ceil(lines * BUBBLE_LINE_H + BUBBLE_PAD_Y * 2 + BUBBLE_BORDER * 2),
+    )
+    // 路中点走向：和其他气泡同一套「横向路走上/下、纵向路走左/右」的判定
+    const before = pointAlong(road.geometry.points, 0.48)
+    const after = pointAlong(road.geometry.points, 0.52)
+    items.push({
+      view: {
+        key: bubble.featureId,
+        left: 0,
+        top: 0,
+        w,
+        h,
+        title,
+        subtitle,
+        titleParts: bubbleParts(title),
+        subParts: bubbleParts(subtitle),
+        hint: props.bubbleHint,
+        color: ROAD_HEX[bubble.tone] || '#0F3D91',
+      },
+      ax,
+      ay,
+      tangent: [after[0] - before[0], after[1] - before[1]],
     })
   }
-  // 避让：两个气泡上下压住时先往下挪，贴到底边再往上挪
-  for (let index = 0; index < list.length; index += 1) {
-    const box = list[index]
-    for (let pass = 0; pass < 12; pass += 1) {
-      const hit = list.slice(0, index).find((other) => bubblesOverlap(other, box))
-      if (!hit) break
-      const down = hit.top + hit.h + 4
-      box.top = down + box.h <= vh - 4 ? down : Math.max(4, hit.top - box.h - 4)
-    }
-    box.top = Math.min(Math.max(box.top, 4), Math.max(4, vh - 4 - box.h))
-  }
-  return list
+  // 位置统一交给 bubbleLayout：不压路段、不互相压、不出可视区，贴边时收进来而不是裁掉
+  // 路段角标（「N单」）也尽量别压：只作软障碍，压住会扣分，但不逼气泡离开自己那条路
+  const chipGuards = badgeChips.value.map((chip) => ({ x: chip.left, y: chip.top, w: chip.w, h: chip.h }))
+  const placed = layoutBubbles(
+    items.map((item) => ({
+      id: item.view.key,
+      x: item.ax,
+      y: item.ay,
+      w: item.view.w,
+      h: item.view.h,
+      tangent: item.tangent,
+    })),
+    [],
+    { minX: 0, minY: 0, maxX: vw, maxY: vh },
+    { inset: 4, gap: 12, obstacles: chipGuards },
+  )
+  const byId = new Map(placed.map((entry) => [entry.id, entry]))
+  return items.flatMap((item) => {
+    const box = byId.get(item.view.key)
+    // 路段中点被平移出可视区时不给它硬塞一个贴边气泡
+    if (!box) return []
+    return [
+      {
+        key: item.view.key,
+        left: box.x,
+        top: box.y,
+        w: item.view.w,
+        h: item.view.h,
+        title: item.view.title,
+        subtitle: item.view.subtitle,
+        titleParts: item.view.titleParts,
+        subParts: item.view.subParts,
+        hint: item.view.hint,
+        color: item.view.color,
+      },
+    ]
+  })
 })
 
-function bubblesOverlap(a: BubbleView, b: BubbleView): boolean {
-  return a.left < b.left + b.w + 2 && b.left < a.left + a.w + 2 && a.top < b.top + b.h + 2 && b.top < a.top + a.h + 2
+/**
+ * 信息气泡的排版常量：必须与 app.css 里 .map-bubble 的行高 / 内边距 / 描边一致。
+ *
+ * 高度是按这几个数字算出来写进 inline style 的，两边一旦对不上，
+ * iOS 上（字体度量与 Android/桌面不同）就会出现最后一行被圆角裁掉一截的情况。
+ */
+const BUBBLE_LINE_H = 13
+const BUBBLE_PAD_X = 9
+const BUBBLE_PAD_Y = 5
+const BUBBLE_BORDER = 1.2
+
+/**
+ * 气泡文字宽度：用一个隐藏的 DOM 节点按**真实字体**量。
+ *
+ * 以前用 `canvas.measureText`：iOS 上 canvas 的字体回退和 DOM 不一致（PingFang 在画布里
+ * 常落到别的字族），而高亮段还是 700 粗体、明细行带 tabular-nums，量出来比真实渲染窄
+ * 15%~20%。气泡宽度按它定，时间就装不下一行、被折成第二行，整个气泡从两行变三行。
+ *
+ * 这里改成量 DOM：字体、字重、数字宽度都和气泡完全一致，量多宽就是渲染多宽，
+ * 窄屏要不要折行、折几行也才算得准（高度随之变化，iOS 上也不会再裁字）。
+ */
+let measureEl: HTMLSpanElement | null = null
+
+function measureNode(): HTMLSpanElement | null {
+  if (typeof document === 'undefined') return null
+  if (measureEl?.isConnected) return measureEl
+  const el = document.createElement('span')
+  el.className = 'bubble-measure'
+  el.setAttribute('aria-hidden', 'true')
+  document.body.appendChild(el)
+  measureEl = el
+  return el
 }
 
-/** 气泡内文字宽度（像素）：按实际字号量，气泡宽度才不会被截断 */
-let bubbleMeasure: CanvasRenderingContext2D | null | undefined
+const HTML_ESCAPE: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
 
-function bubbleTextWidth(text: string, px: number): number {
-  if (bubbleMeasure === undefined) {
-    bubbleMeasure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"]/g, (ch) => HTML_ESCAPE[ch] || ch)
+}
+
+/** 按高亮片段拼成 innerHTML：高亮段加 700，量出来的宽度才和渲染一致 */
+function runsHtml(text: string): string {
+  return bubbleParts(text)
+    .map((part) => (part.hl ? `<span class="is-hl">${escapeHtml(part.text)}</span>` : escapeHtml(part.text)))
+    .join('')
+}
+
+/**
+ * @param weight  基础字重（高亮段固定 700），要和 CSS 里该行的 font-weight 一致
+ * @param tabular 明细行用等宽数字（对应 CSS 的 font-variant-numeric: tabular-nums）
+ */
+function bubbleTextWidth(text: string, px: number, weight = 500, tabular = false): number {
+  const host = measureNode()
+  if (host) {
+    host.style.fontSize = `${px}px`
+    host.style.fontWeight = String(weight)
+    host.style.fontVariantNumeric = tabular ? 'tabular-nums' : 'normal'
+    host.innerHTML = runsHtml(text)
+    const width = host.getBoundingClientRect().width
+    if (width > 0) return width
   }
-  if (!bubbleMeasure) return [...text].reduce((sum, ch) => sum + (/[\u2e80-\u9fff]/.test(ch) ? px : px * 0.56), 0)
-  bubbleMeasure.font = `500 ${px}px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif`
-  return bubbleMeasure.measureText(text).width
+  // 兜底（无 DOM 环境）：按字符粗估
+  return [...text].reduce((sum, ch) => sum + (/[\u2e80-\u9fff]/.test(ch) ? px : px * 0.56), 0)
 }
+
+/** 折行后的行数：宽度不够时文字会换行，气泡高度要跟着长 */
+function textLines(text: string, px: number, avail: number, weight = 500, tabular = false): number {
+  const width = bubbleTextWidth(text, px, weight, tabular)
+  return Math.max(1, Math.ceil(width / Math.max(1, avail)))
+}
+
+/* ------------------------------ 点位气泡 ------------------------------ */
+
+/** 正在拖动（或刚按下）的点位：它的气泡排在最上层 */
+const dragMarkerId = ref<string | null>(null)
+/** 气泡/点位的视觉焦点：拖动中的优先，其次是页面选中的那个点 */
+const focusMarkerId = computed(() => dragMarkerId.value || props.activeMarkerId || '')
+
+interface PinBubbleView {
+  id: string
+  left: number
+  top: number
+  w: number
+  h: number
+  title: string
+  subtitle: string
+  titleParts: BubbleTextPart[]
+  subParts: BubbleTextPart[]
+  color: string
+  z: number
+  /** 气泡到点位的连线（屏幕坐标），从气泡边缘连到点位圆点外缘 */
+  leader: { x1: number; y1: number; x2: number; y2: number }
+}
+
+const PIN_BUBBLE_H = 46
+/** 点位气泡的行高 / 内边距 / 描边：与 app.css 的 .pin-bubble 保持一致 */
+const PIN_LINE_H = 17
+const PIN_PAD_X = 8
+const PIN_PAD_Y = 3
+const PIN_BORDER = 1.4
+/** 气泡与点位的间距、气泡之间的最小间隙（屏幕像素） */
+const PIN_GAP = 9
+const PIN_PAD = 5
+
+/**
+ * 点位处的路段走向：气泡按它决定主方向（横向路走上/下，纵向路走左/右）。
+ * 与 PDF 导出、总图气泡用的是同一套判定，三处表现一致。
+ */
+function markerTangent(marker: { x: number; y: number; featureId: string }): [number, number] {
+  const road = roads.value.find((item) => item.id === marker.featureId)
+  if (!road || road.geometry.kind !== 'polyline') return [1, 0]
+  const ratio = ratioAtPoint([marker.x, marker.y], road.geometry.points)
+  const before = pointAlong(road.geometry.points, Math.max(0, ratio - 0.02))
+  const after = pointAlong(road.geometry.points, Math.min(1, ratio + 0.02))
+  return [after[0] - before[0], after[1] - before[1]]
+}
+
+/**
+ * 跟随车辆点位的气泡。
+ *
+ * 每个气泡只和它自己的点位绑定：锚点用点位当前的屏幕坐标现算，
+ * 因此拖动点位、平移缩放地图时气泡都实时跟随。
+ * 位置统一交给 bubbleLayout（与 PDF 导出、总图气泡同一套规则）：
+ * 优先落在路段垂直方向，沿路错开、逐级外让，不压任何点位、不压其它气泡、不出可视区；
+ * 实在排不下时取损失最小的位置并收边，不会出现被裁掉一角的气泡。
+ * 层级：按点位顺序递增，正在拖（或页面选中）的那个点位的气泡置顶。
+ */
+const pinBubbleViews = computed<PinBubbleView[]>(() => {
+  if (!props.pointBubbles.length || !markerViews.value.length) return []
+  const { k, padX, padY } = bldBase.value
+  const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
+  const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  const scale = k * tf.s
+  // 避让半径比实际绘制的圆点大一圈：气泡贴边不压点位，视觉上留出呼吸感
+  const dotR = Math.max(5, 4.4 * unit.value * scale)
+  const dotClear = dotR + 5
+
+  // 所有点位圆点的屏幕位置：气泡要避开全部点位（含自己的）
+  const dots = markerViews.value.map((marker) => ({
+    id: marker.id,
+    x: tf.x + tf.s * (padX + marker.x * k),
+    y: tf.y + tf.s * (padY + marker.y * k),
+    r: dotClear,
+  }))
+
+  // 拖拽中的点位先占位（它跟着手指跑、最容易被挤），其余保持点位顺序
+  const ranked = (id: string): number => (id === focusMarkerId.value ? 1 : 0)
+  const ordered = [...props.pointBubbles].sort((a, b) => ranked(b.id) - ranked(a.id))
+
+  const specs: (BubbleSpec & { bubble: (typeof props.pointBubbles)[number] })[] = []
+  for (const bubble of ordered) {
+    const dot = dots.find((item) => item.id === bubble.id)
+    if (!dot) continue
+    // 标题 600 / 明细 400 + 等宽数字：字号、字重、数字宽度都按真实渲染量，气泡才不会比文字窄
+    const titleW = bubbleTextWidth(bubble.title, 12, 600)
+    const subW = bubbleTextWidth(bubble.subtitle, 11, 400, true)
+    // 内边距 + 描边 + 1px 余量；上限是可视区宽，只有真的放不下（<320px 窄屏）才折行
+    const chrome = PIN_PAD_X * 2 + PIN_BORDER * 2 + 1
+    const w = Math.min(Math.ceil(Math.max(titleW, subW) + chrome), Math.max(120, vw - 8))
+    const inner = w - PIN_PAD_X * 2 - PIN_BORDER * 2
+    const lines = textLines(bubble.title, 12, inner, 600) + textLines(bubble.subtitle, 11, inner, 400, true)
+    const marker = markerViews.value.find((item) => item.id === bubble.id)
+    specs.push({
+      bubble,
+      id: bubble.id,
+      x: dot.x,
+      y: dot.y,
+      w,
+      // 折行时才长高；正常情况仍是原来的 46px，排版结果与之前一致
+      h: Math.max(PIN_BUBBLE_H, Math.ceil(lines * PIN_LINE_H + PIN_PAD_Y * 2 + PIN_BORDER * 2)),
+      tangent: marker ? markerTangent(marker) : [1, 0],
+    })
+  }
+
+  const placed = layoutBubbles(
+    specs,
+    dots,
+    { minX: 0, minY: 0, maxX: vw, maxY: vh },
+    { inset: PIN_PAD, gap: PIN_GAP, leaderInset: 6 },
+  )
+
+  return placed.map((item) => {
+    const spec = specs.find((entry) => entry.id === item.id)
+    return {
+      id: item.id,
+      left: item.x,
+      top: item.y,
+      w: item.w,
+      h: item.h,
+      title: spec?.bubble.title ?? '',
+      subtitle: spec?.bubble.subtitle ?? '',
+      titleParts: bubbleParts(spec?.bubble.title ?? ''),
+      subParts: bubbleParts(spec?.bubble.subtitle ?? ''),
+      color: spec?.bubble.color ?? '#0F3D91',
+      // 拖动中的点位气泡置顶；其余按点位顺序递增，后出的不挡住先出的
+      z:
+        item.id === focusMarkerId.value
+          ? 60
+          : 6 + props.pointBubbles.findIndex((entry) => entry.id === item.id),
+      leader: item.leader,
+    }
+  })
+})
 
 /* -------------------------------- 手势与视图 -------------------------------- */
 
@@ -604,6 +967,99 @@ function apply(next: { x: number; y: number; s: number }): void {
   Object.assign(tf, clamp(next))
 }
 
+/* ------------------------- 地图 / 页面滚动交接 ------------------------- */
+
+/**
+ * 地图嵌在可滚动的页面里，两者是嵌套滚动关系。期望行为：
+ *
+ *   手指上滑 → 地图先平移；地图顶到下边界后，**同一次手势**的剩余位移接着滚页面；
+ *   手指下滑 → 同理先平移，顶到上边界后转交页面，继续展示地图上方内容。
+ *
+ * 为什么必须自己写 scrollTop，不能「放开手让浏览器滚」：
+ *   1. `.map-viewport` 整个子树是 touch-action:none，系统滚动手势在这里被彻底禁掉；
+ *   2. 一次手势只要 preventDefault 过一次（捏合、或者别的原因），浏览器就不会再为它
+ *      启动原生滚动，中途「交还」不存在这个机制。
+ *   所以这里读手指位移、按帧写外层 scrollTop，跟手滚动。
+ */
+
+/** 本次手势里页面已经滚过的像素总量：>0 说明手势尾部由页面接管，松手不再甩地图 */
+let pageScrolled = 0
+
+/**
+ * 滚动累积器。慢速滑动时每帧位移常常不足 1px，直接写 scrollTop 会被取整吃掉，
+ * 表现为「慢慢滑完全不动」。先攒着，攒够整像素再写，零头留到下一帧。
+ */
+let scrollRest = 0
+
+/** 页面滚动的速度与惯性帧（和地图惯性互斥，谁最后接管手势谁甩） */
+let pageVelocity = 0
+let pageInertiaRaf = 0
+
+/** 找最近的可纵向滚动祖先：跳过 overflow:hidden 的包装层，只认真正滚得动的 */
+function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = getComputedStyle(node)
+    if (/auto|scroll|overlay/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1) {
+      return node
+    }
+    node = node.parentElement
+  }
+  return null
+}
+
+/**
+ * 把地图没消化掉的纵向位移交给页面。
+ * dy = 手指位移 − 地图实际位移：手指上滑为负，此时 scrollTop 要增大（页面往下滚）。
+ */
+function handoffScroll(dy: number): void {
+  const scroller = gesture.scroller
+  if (!scroller || !dy) return
+  pageVelocity = pageVelocity * 0.35 + -dy * 0.65
+  scrollRest += dy
+  const step = Math.trunc(scrollRest)
+  if (!step) return
+  scrollRest -= step
+  const before = scroller.scrollTop
+  scroller.scrollTop = before - step
+  pageScrolled += Math.abs(scroller.scrollTop - before)
+}
+
+function stopPageInertia(): void {
+  if (pageInertiaRaf) cancelAnimationFrame(pageInertiaRaf)
+  pageInertiaRaf = 0
+}
+
+/** 松手后让页面接着滑一段，手感和原生滚动一致；顶到上下边界立即停，不回弹 */
+function startPageInertia(): void {
+  stopPageInertia()
+  if (Math.abs(pageVelocity) < 1.5) return
+  if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return
+  }
+  const step = (): void => {
+    pageVelocity *= 0.94
+    if (Math.abs(pageVelocity) < 0.4) {
+      pageInertiaRaf = 0
+      return
+    }
+    const scroller = gesture.scroller
+    if (!scroller) {
+      pageInertiaRaf = 0
+      return
+    }
+    const before = scroller.scrollTop
+    scroller.scrollTop = before + pageVelocity
+    // 已经到顶/到底：滚动值没变，直接停手，别耗一帧帧空转
+    if (scroller.scrollTop === before) {
+      pageInertiaRaf = 0
+      return
+    }
+    pageInertiaRaf = requestAnimationFrame(step)
+  }
+  pageInertiaRaf = requestAnimationFrame(step)
+}
+
 const zoomed = computed(() => Math.abs(tf.s - 1) > 0.001 || tf.x !== 0 || tf.y !== 0)
 const canZoomIn = computed(() => tf.s < MAX_SCALE - 0.001)
 const canZoomOut = computed(() => tf.s > MIN_SCALE + 0.001)
@@ -626,6 +1082,7 @@ function zoomBy(factor: number): void {
 
 function reset(): void {
   stopInertia()
+  stopPageInertia()
   pointers.clear()
   dragging.value = false
   Object.assign(tf, { x: 0, y: 0, s: 1 })
@@ -765,10 +1222,81 @@ function hitBubble(clientX: number, clientY: number): string | null {
   return null
 }
 
+/**
+ * 点位命中：SVG 层是 pointer-events:none（指针事件统一由容器判定），
+ * 所以不能靠 event.target 找 data-marker-id，得按屏幕容差做几何判定。
+ */
+function hitMarker(at: { x: number; y: number }): { id: string; featureId: string } | null {
+  const screenPx = gesture.pointerType === 'mouse' ? 11 : 17
+  const tolerance = screenPx / Math.max(pxPerUnit(), 0.01)
+  let best: { id: string; featureId: string; dist: number } | null = null
+  for (const marker of markerViews.value) {
+    const dist = Math.hypot(at.x - marker.x, at.y - marker.y)
+    if (dist <= tolerance && (!best || dist < best.dist)) {
+      best = { id: marker.id, featureId: marker.featureId, dist }
+    }
+  }
+  return best ? { id: best.id, featureId: best.featureId } : null
+}
+
+/** 双指落下：拦掉 Safari 的页面缩放，并接管这次手势（不再平移、不再拖点位） */
+function onTouchStart(event: TouchEvent): void {
+  if (!props.interactive || event.touches.length < 2) return
+  // 关键：在 touchstart 就 preventDefault，Safari 才不会把这次双指升级成页面缩放
+  event.preventDefault()
+  const a = event.touches[0]
+  const b = event.touches[1]
+  touchPinch.active = true
+  touchPinch.dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  touchPinch.mid = { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }
+  touchPinch.rect = viewport.value?.getBoundingClientRect() ?? gesture.rect
+  stopInertia()
+  dragging.value = false
+  // 双指之前那根手指可能已经按在点位上：这次手势到此为止，别在松手后又接着拖点位
+  if (gesture.marker) flushMarkerMove()
+  gesture.marker = null
+  dragMarkerId.value = null
+  // 清空指针表：Pointer Events 那边不再参与这次双指手势，避免与触摸捏合重复缩放
+  pointers.clear()
+}
+
+function onTouchMove(event: TouchEvent): void {
+  if (!props.interactive || !touchPinch.active || event.touches.length < 2) return
+  event.preventDefault()
+  const a = event.touches[0]
+  const b = event.touches[1]
+  const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  const mid = { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }
+  const box = touchPinch.rect
+  if (box && touchPinch.dist > 0 && dist > 0) {
+    zoomAt(
+      touchPinch.mid.x - box.left,
+      touchPinch.mid.y - box.top,
+      dist / touchPinch.dist,
+      mid.x - touchPinch.mid.x,
+      mid.y - touchPinch.mid.y,
+    )
+  }
+  touchPinch.dist = dist
+  touchPinch.mid = mid
+}
+
+function onTouchEnd(event: TouchEvent): void {
+  // 少于两指就结束这次捏合；剩下一根手指抬手后重新按下才开始平移
+  if (event.touches.length < 2) touchPinch.active = false
+}
+
+/** WebKit 私有手势事件：直接拦掉，双指不会把整页放大 */
+function onGestureStart(event: Event): void {
+  if (!props.interactive) return
+  event.preventDefault()
+}
+
 function onPointerDown(event: PointerEvent): void {
   if (event.pointerType === 'mouse' && event.button !== 0) return
   const host = event.currentTarget as HTMLElement
   stopInertia()
+  stopPageInertia()
   try {
     host.setPointerCapture(event.pointerId)
   } catch {
@@ -777,6 +1305,13 @@ function onPointerDown(event: PointerEvent): void {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   gesture.rect = host.getBoundingClientRect()
   gesture.pointerType = event.pointerType || 'mouse'
+  // 按在车辆点位上：这次拖动是在挪车，不是平移地图（只读点位不做判定，按上去照样平移）
+  const at = props.markerDraggable ? localPoint(event.clientX, event.clientY) : null
+  gesture.marker = at ? hitMarker(at) : null
+  // 正在拖的点位，它的气泡临时提到最上层，避免被相邻气泡压住看不见
+  dragMarkerId.value = gesture.marker?.id ?? null
+  // 按下就通知页面切卡片：点位 → 下方数据是「按下即联动」，不用等拖动或抬手
+  if (gesture.marker) emit('markerPick', gesture.marker.id, gesture.marker.featureId)
   if (pointers.size === 1) {
     gesture.moved = false
     gesture.startX = event.clientX
@@ -785,13 +1320,52 @@ function onPointerDown(event: PointerEvent): void {
     gesture.lastMid = null
     velocity.x = 0
     velocity.y = 0
+    // 每次手势起始重算滚动容器：列表/详情内容长度会变，缓存会失效
+    gesture.scroller = scrollParentOf(host)
+    pageScrolled = 0
+    scrollRest = 0
+    pageVelocity = 0
   } else {
     // 多指落下说明是捏合，抬手时不能再当成点选路段
     gesture.moved = true
     gesture.lastDist = 0
     gesture.lastMid = null
     dragging.value = false
+    // 第一根手指可能正按在点位上：先把已算出的里程落库，再放弃这次拖动，
+    // 否则捏合结束后松掉一根手指，点位会被剩下那根接着拖走
+    if (gesture.marker) flushMarkerMove()
+    gesture.marker = null
+    dragMarkerId.value = null
   }
+}
+
+/**
+ * 拖动点位的里程回写：按帧合并。
+ *
+ * pointermove 在手机上可以比屏幕刷新快（120Hz 采样、60Hz 渲染），逐条回写会让上层
+ * 表单反复重建、卡片文字抖动。这里只保留「本帧最新值」，每帧最多派发一次；
+ * 抬手前再 flush 一次，保证最后落点不会丢。
+ */
+let pendingMarkerMove: { id: string; atM: number } | null = null
+let markerMoveFrame = 0
+
+function queueMarkerMove(id: string, atM: number): void {
+  pendingMarkerMove = { id, atM }
+  if (markerMoveFrame) return
+  markerMoveFrame = requestAnimationFrame(() => {
+    markerMoveFrame = 0
+    flushMarkerMove()
+  })
+}
+
+function flushMarkerMove(): void {
+  if (markerMoveFrame) {
+    cancelAnimationFrame(markerMoveFrame)
+    markerMoveFrame = 0
+  }
+  const payload = pendingMarkerMove
+  pendingMarkerMove = null
+  if (payload) emit('markerMove', payload.id, payload.atM)
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -805,17 +1379,49 @@ function onPointerMove(event: PointerEvent): void {
   }
   if (!props.interactive) return
   const list = [...pointers.values()]
+  if (gesture.marker && list.length === 1) {
+    // 拖动车辆点位：投影回所属路段，换算成里程;超出该点位的可拖动区间就贴在边界上
+    const at = localPoint(event.clientX, event.clientY)
+    const road = roads.value.find((item) => item.id === gesture.marker?.featureId)
+    if (at && road && road.geometry.kind === 'polyline') {
+      const lengthM = road.geometry.lengthM || 0
+      const marker = props.markers.find((item) => item.id === gesture.marker?.id)
+      if (marker) {
+        const ratio = ratioAtPoint([at.x, at.y], road.geometry.points)
+        const [px, py] = pointAlong(road.geometry.points, ratio)
+        // 指针离这条路段太远（多半是拖到别的路段上去了）就不跟手，点位停在最后一个合法位置
+        const slack = 36 / Math.max(pxPerUnit(), 0.0001)
+        if (Math.hypot(at.x - px, at.y - py) <= slack) {
+          const raw = ratio * lengthM
+          const lo = Math.max(0, marker.minM ?? 0)
+          const hi = Math.max(lo, Math.min(marker.maxM ?? lengthM, lengthM || marker.maxM || 0))
+          queueMarkerMove(gesture.marker.id, Math.round(Math.min(Math.max(raw, lo), hi)))
+        }
+      }
+    }
+    gesture.moved = true
+    return
+  }
   if (list.length === 1) {
     const dx = event.clientX - prev.x
     const dy = event.clientY - prev.y
-    if (dx || dy) dragging.value = true
+    const beforeX = tf.x
+    const beforeY = tf.y
     apply({ s: tf.s, x: tf.x + dx, y: tf.y + dy })
-    // 平滑采样速度，抬手后按最后的手感做惯性
-    velocity.x = velocity.x * 0.35 + dx * 0.65
-    velocity.y = velocity.y * 0.35 + dy * 0.65
+    // 地图真正消化掉的位移；顶到边界后 clamp 会吃掉一部分
+    const usedX = tf.x - beforeX
+    const usedY = tf.y - beforeY
+    if (usedX || usedY) dragging.value = true
+    // 地图吃不下的纵向位移接着滚页面，一次手势内完成交接
+    handoffScroll(dy - usedY)
+    // 惯性只按地图真实位移算：页面在滚的时候，不该带着地图一起甩出去
+    velocity.x = velocity.x * 0.35 + usedX * 0.65
+    velocity.y = velocity.y * 0.35 + usedY * 0.65
     return
   }
-  if (list.length === 2) {
+  // 触摸设备上捏合由 onTouchMove 负责；这里只服务「不发 touch 事件」的指针设备，
+  // 两套都跑会把缩放速率叠成两倍
+  if (list.length === 2 && !touchPinch.active) {
     const [a, b] = list
     const dist = Math.hypot(a.x - b.x, a.y - b.y)
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
@@ -867,6 +1473,8 @@ function guardGhostClick(): void {
 }
 
 function onPointerUp(event: PointerEvent): void {
+  // 捏合开始时指针表被清空、或被 Safari 判成页面手势后取消：这类抬起不再当点选
+  if (!pointers.has(event.pointerId)) return
   pointers.delete(event.pointerId)
   if (pointers.size < 2) {
     gesture.lastDist = 0
@@ -874,12 +1482,24 @@ function onPointerUp(event: PointerEvent): void {
   }
   if (pointers.size > 0) return
   dragging.value = false
+  if (gesture.marker) {
+    // 拖完点位后这次抬起不再参与点选/双击判定；先把最后一帧还没派发的里程补发出去
+    flushMarkerMove()
+    gesture.marker = null
+    dragMarkerId.value = null
+    gesture.lastTapHit = true
+    return
+  }
   // 抬起时再量一次位移：移动事件丢了也能兜住，避免把手抖当成拖拽
   if (Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) > tapSlop()) {
     gesture.moved = true
   }
   if (gesture.moved) {
-    if (props.interactive) startInertia()
+    // 这次手势的尾部交给了页面滚动：松手后让页面接着滑，地图别再跟着甩
+    if (props.interactive) {
+      if (pageScrolled > 0) startPageInertia()
+      else startInertia()
+    }
     return
   }
   const box = gesture.rect
@@ -901,6 +1521,8 @@ function onPointerUp(event: PointerEvent): void {
   gesture.lastTapAt = now
   gesture.lastTapX = event.clientX
   gesture.lastTapY = event.clientY
+  // 锁定点选时不响应点路/点气泡：全屏里仍可挪点位、平移和缩放，但不会误加路段
+  if (props.tapLocked) return
   const at = localPoint(event.clientX, event.clientY)
   if (!at) return
   // 气泡压在道路上方，先判气泡，避免点气泡被当成点路
@@ -921,7 +1543,14 @@ function onPointerUp(event: PointerEvent): void {
 
 function onPointerCancel(event: PointerEvent): void {
   pointers.delete(event.pointerId)
-  if (pointers.size === 0) dragging.value = false
+  stopPageInertia()
+  if (pointers.size === 0) {
+    dragging.value = false
+    gesture.marker = null
+    dragMarkerId.value = null
+    // 取消时不丢当前落点：按最后一帧的值落库，卡片显示的位置与点位一致
+    flushMarkerMove()
+  }
 }
 
 function onWheel(event: WheelEvent): void {
@@ -943,16 +1572,39 @@ function onWheel(event: WheelEvent): void {
 onMounted(() => {
   const host = viewport.value
   if (!host) return
-  const sync = (): void => {
-    viewportBox.w = host.clientWidth
-    viewportBox.w = host.clientWidth
-    viewportBox.h = host.clientHeight
+  syncViewport = (): void => {
+    // clientWidth/Height 在 iOS 上是小数，取整后再用于排版：气泡收边不会差半个像素被圆角切到
+    viewportBox.w = Math.round(host.clientWidth)
+    viewportBox.h = Math.round(host.clientHeight)
     // 容器尺寸变了（旋屏、键盘收起），已放大的视图重新夹到合法范围
     if (zoomed.value) apply({ ...tf })
   }
-  sync()
-  resizeObserver = new ResizeObserver(sync)
+  syncViewport()
+  resizeObserver = new ResizeObserver(() => syncViewport?.())
   resizeObserver.observe(host)
+  /*
+   * 触摸手势必须是非被动监听，才能在双指时 preventDefault 掉 Safari 的页面缩放
+   * （被动监听里的 preventDefault 无效，手势照样被系统接管）。
+   * gesturestart 是 WebKit 私有事件，拦掉它可以彻底关掉「整页双指放大」。
+   */
+  host.addEventListener('touchstart', onTouchStart, { passive: false })
+  host.addEventListener('touchmove', onTouchMove, { passive: false })
+  host.addEventListener('touchend', onTouchEnd)
+  host.addEventListener('touchcancel', onTouchEnd)
+  host.addEventListener('gesturestart', onGestureStart as EventListener)
+  /*
+   * iOS 18 Safari 的地址栏 / 工具栏收起时，visualViewport 先变、布局容器后跟上，
+   * 中间这一小段里容器高度还是旧的，气泡会按旧高度收边、被底栏压住一截。
+   * 这里跟着 visualViewport 的 resize 再同步一次，气泡立刻按新高度重排。
+   */
+  const vv = window.visualViewport
+  if (vv) {
+    viewportListener = (): void => {
+      syncViewport?.()
+    }
+    vv.addEventListener('resize', viewportListener)
+    vv.addEventListener('scroll', viewportListener)
+  }
 })
 
 watch(
@@ -963,11 +1615,36 @@ watch(
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
+  const host = viewport.value
+  if (host) {
+    host.removeEventListener('touchstart', onTouchStart)
+    host.removeEventListener('touchmove', onTouchMove)
+    host.removeEventListener('touchend', onTouchEnd)
+    host.removeEventListener('touchcancel', onTouchEnd)
+    host.removeEventListener('gesturestart', onGestureStart as EventListener)
+  }
+  touchPinch.active = false
+  // 隐藏测量节点跟着组件一起回收，别在 body 上越攒越多
+  measureEl?.remove()
+  measureEl = null
+  if (viewportListener) {
+    const vv = window.visualViewport
+    vv?.removeEventListener('resize', viewportListener)
+    vv?.removeEventListener('scroll', viewportListener)
+    viewportListener = null
+  }
+  syncViewport = null
   stopInertia()
   stopHold()
   releaseGhostClick()
+  if (markerMoveFrame) cancelAnimationFrame(markerMoveFrame)
+  markerMoveFrame = 0
+  pendingMarkerMove = null
   pointers.clear()
 })
+
+/** 供外部（如选段页顶部「复位」按钮）把地图恢复到初始视图 */
+defineExpose({ reset })
 </script>
 
 <template>
@@ -977,6 +1654,7 @@ onBeforeUnmount(() => {
       class="map-viewport"
       :class="{ 'is-live': interactive, 'is-dragging': dragging }"
       :style="{ aspectRatio: `${viewBoxSize.w} / ${viewBoxSize.h}` }"
+      :data-zoom-zone="interactive ? 'map' : undefined"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
@@ -989,6 +1667,26 @@ onBeforeUnmount(() => {
           :class="{ 'is-labeled': bldLabels.length > 0 }"
           v-html="map.baseContent"
         />
+      </div>
+
+      <!--
+        市政路名：底图里那三条（武威路 / 黄金园路辅路 / 黄金园路）用屏幕坐标重绘，
+        字号固定、沿路旋转，缩放不糊；底图烘焙的同名标注由 `.is-labeled` 藏掉防重影。
+      -->
+      <div v-if="ctxRoadLabels.length" class="road-label-layer">
+        <span
+          v-for="label in ctxRoadLabels"
+          :key="label.key"
+          class="road-map-label"
+          :style="{
+            left: `${label.left}px`,
+            top: `${label.top}px`,
+            fontSize: `${ROAD_FONT_PX}px`,
+            transform: `translate(-50%, -50%) rotate(${label.angle}deg)`,
+          }"
+        >
+          {{ label.name }}
+        </span>
       </div>
 
       <!--
@@ -1010,14 +1708,6 @@ onBeforeUnmount(() => {
         <svg ref="svgRef" class="map-overlay" :viewBox="map.viewBox">
           <g>
             <template v-for="road in roadShapes" :key="road.id">
-              <polyline
-                v-if="road.halo"
-                :points="road.haloPoints"
-                fill="none"
-                stroke="#0F3D91"
-                :stroke-width="road.haloWidth"
-                stroke-linecap="butt"
-              />
               <polyline
                 :points="road.points"
                 fill="none"
@@ -1050,28 +1740,36 @@ onBeforeUnmount(() => {
             />
           </g>
 
-          <g v-for="label in pieceLabels" :key="`label-${label.id}`">
-            <rect
-              :x="label.x - label.w / 2"
-              :y="label.y - label.h"
-              :width="label.w"
-              :height="label.h"
-              :rx="3 * unit"
-              fill="#fff"
-              fill-opacity="0.92"
-              stroke="#0F3D91"
-              stroke-width="0.7"
+          <g v-for="marker in markerViews" :key="`marker-${marker.id}`">
+            <!-- 选中态：只套一圈细环，圆点大小、命中范围和拖动都不变（不放大） -->
+            <circle
+              v-if="marker.active"
+              class="marker-ring"
+              :cx="marker.x"
+              :cy="marker.y"
+              :r="marker.r * 1.5"
+              fill="none"
+              :stroke="marker.color"
+              :stroke-width="marker.r * 0.45"
             />
-            <text
-              :x="label.x"
-              :y="label.y - 3.2 * unit"
-              text-anchor="middle"
-              :font-size="label.size"
-              fill="#0F3D91"
-              font-weight="600"
-            >
-              {{ label.name }}
-            </text>
+            <circle
+              :cx="marker.x"
+              :cy="marker.y"
+              :r="marker.r * 2.1"
+              fill="transparent"
+              :data-marker-id="marker.id"
+              :data-marker-feature="marker.featureId"
+            />
+            <circle
+              :cx="marker.x"
+              :cy="marker.y"
+              :r="marker.r"
+              :fill="marker.color"
+              stroke="#fff"
+              :stroke-width="marker.r * 0.42"
+              :data-marker-id="marker.id"
+              :data-marker-feature="marker.featureId"
+            />
           </g>
 
           <g
@@ -1121,7 +1819,19 @@ onBeforeUnmount(() => {
         角标与信息气泡：屏幕坐标的 HTML 层，压在要素之上。
         字按当前字号现排现栅格化，放大到最大也不会像整层拉伸那样发虚。
       -->
-      <div v-if="badgeChips.length || bubbleViews.length" class="chip-layer">
+      <div
+        v-if="badgeChips.length || bubbleViews.length || markerBadges.length || pinBubbleViews.length"
+        class="chip-layer"
+      >
+        <span
+          v-for="badge in markerBadges"
+          :key="`point-${badge.id}`"
+          class="point-badge"
+          :style="{ left: badge.left, top: badge.top, '--point': badge.color }"
+        >
+          {{ badge.text }}
+        </span>
+
         <div
           v-for="chip in badgeChips"
           :key="`chip-${chip.key}`"
@@ -1148,15 +1858,79 @@ onBeforeUnmount(() => {
             left: `${bubble.left}px`,
             top: `${bubble.top}px`,
             width: `${bubble.w}px`,
-            height: `${bubble.h}px`,
+            minHeight: `${bubble.h}px`,
             borderColor: bubble.color,
+            '--bubble': bubble.color,
           }"
         >
-          <b class="bubble-title">{{ bubble.title }}</b>
-          <span class="bubble-sub">{{ bubble.subtitle }}</span>
+          <b class="bubble-title">
+            <span
+              v-for="(part, index) in bubble.titleParts"
+              :key="`t-${index}`"
+              :class="{ 'is-hl': part.hl }"
+            >{{ part.text }}</span>
+          </b>
+          <span class="bubble-sub">
+            <span
+              v-for="(part, index) in bubble.subParts"
+              :key="`s-${index}`"
+              :class="{ 'is-hl': part.hl }"
+            >{{ part.text }}</span>
+          </span>
           <i v-if="bubble.hint" class="bubble-hint" :style="{ color: bubble.color }">
             {{ bubble.hint }}
           </i>
+        </div>
+
+        <svg
+          v-if="pinBubbleViews.length"
+          class="pin-links"
+          :width="viewportBox.w"
+          :height="viewportBox.h"
+        >
+          <line
+            v-for="pin in pinBubbleViews"
+            :key="`pin-link-${pin.id}`"
+            :x1="pin.leader.x1"
+            :y1="pin.leader.y1"
+            :x2="pin.leader.x2"
+            :y2="pin.leader.y2"
+            :stroke="pin.color"
+            stroke-width="1.2"
+            stroke-linecap="round"
+          />
+        </svg>
+
+        <div
+          v-for="pin in pinBubbleViews"
+          :key="`pin-bubble-${pin.id}`"
+          class="pin-bubble"
+          @pointerdown.stop
+          @pointerup.stop
+          :style="{
+            left: `${pin.left}px`,
+            top: `${pin.top}px`,
+            width: `${pin.w}px`,
+            minHeight: `${pin.h}px`,
+            borderColor: pin.color,
+            '--pin': pin.color,
+            zIndex: pin.z,
+          }"
+        >
+          <b class="pin-bubble-title">
+            <span
+              v-for="(part, index) in pin.titleParts"
+              :key="`pt-${index}`"
+              :class="{ 'is-hl': part.hl }"
+            >{{ part.text }}</span>
+          </b>
+          <span class="pin-bubble-sub">
+            <span
+              v-for="(part, index) in pin.subParts"
+              :key="`ps-${index}`"
+              :class="{ 'is-hl': part.hl }"
+            >{{ part.text }}</span>
+          </span>
         </div>
       </div>
 
@@ -1222,22 +1996,23 @@ onBeforeUnmount(() => {
       </div>
 
       <button
-        v-if="interactive && zoomed"
+        v-if="interactive && showReset && (zoomed || resetAlign === 'left-top')"
         type="button"
         class="map-reset"
+        :class="`is-${resetAlign}`"
         @pointerdown.stop
         @pointerup.stop
         @pointercancel.stop
         @click.stop="reset"
       >
-        全图
+        {{ resetAlign === 'left-top' ? '复位' : '全图' }}
       </button>
     </div>
 
     <div v-if="showLegend" class="legend">
       <div class="legend-row">
-        <span><i :style="{ background: ROAD_HEX.full }" />全占</span>
-        <span><i :style="{ background: ROAD_HEX.half }" />半占</span>
+        <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
+        <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
         <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
         <span v-if="showConflictLegend"
           ><i :style="{ background: ROAD_HEX.conflict }" />占道冲突</span

@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { useComplaintStore } from '@/stores/complaint'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
-import { occupyText, segmentText, statusSentence, vehiclesText } from '@/utils/format'
-import { formatCnDate, formatIsoCn } from '@/utils/time'
+import { statusSentence } from '@/utils/format'
+import { approvalTimeline } from '@/utils/approval'
+import { exportApplyPdf } from '@/utils/exportApplyPdf'
+import { buildAppPoints, type AppPoint } from '@/utils/points'
+import { pointBubbles, roadColorsFor } from '@/utils/occupyView'
+import { applyPeriodText, formatIsoCn, occupySpanText } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
+import OccupySummary from '@/components/ui/OccupySummary.vue'
 import StatusPill from '@/components/ui/StatusPill.vue'
-import ComplaintPill from '@/components/ui/ComplaintPill.vue'
 import StateView from '@/components/ui/StateView.vue'
 
 const route = useRoute()
@@ -20,7 +23,6 @@ const router = useRouter()
 const auth = useAuthStore()
 const map = useMapStore()
 const occupy = useOccupyStore()
-const complaints = useComplaintStore()
 const ui = useUiStore()
 
 const id = computed(() => String(route.params.id || ''))
@@ -29,30 +31,112 @@ const loading = ref(true)
 const loadError = ref('')
 const busy = ref(false)
 const mine = computed(() => app.value?.ownerId === auth.profile.id)
-const relatedComplaints = computed(() =>
-  complaints.complaints.filter((item) => item.appId === id.value),
-)
 
-const action = computed<'withdraw' | 'edit' | 'continue' | 'complaint' | null>(() => {
+/** 底部操作：待审批可撤回、驳回可修改重提、草稿可继续填写；已通过等其他状态无操作 */
+const action = computed<'withdraw' | 'edit' | 'continue' | null>(() => {
   const item = app.value
   if (!item || !mine.value) return null
   if (item.status === 'PENDING') return 'withdraw'
   if (item.status === 'REJECTED') return 'edit'
   if (item.status === 'DRAFT') return 'continue'
-  return 'complaint'
+  return null
 })
+
+/** 审批记录：提交申请等操作日志 + 审批节点，按时间升序 */
+const timeline = computed(() => (app.value ? approvalTimeline(app.value) : []))
+
+/* ------------------------------ 导出 PDF ------------------------------ */
+
+const exporting = ref(false)
+
+async function onExport(): Promise<void> {
+  const item = app.value
+  if (!item || exporting.value) return
+  exporting.value = true
+  try {
+    const { result, filename } = await exportApplyPdf(item, {
+      baseContent: map.baseContent,
+      viewBox: map.viewBox,
+      features: map.features,
+      labels: map.labels,
+      roadLabels: map.roadLabels,
+    })
+    if (result === 'saved') ui.toast(`已导出 ${filename}`)
+    else if (result === 'shared') ui.toast('已导出申请单')
+  } catch (error) {
+    console.error('[labor-detail] 导出 PDF 失败', error)
+    ui.toast('导出失败，请重试')
+  } finally {
+    exporting.value = false
+  }
+}
 
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
-  const loaded = await occupy.loadDetail(id.value)
+  // 劳务按 MINE 收口；管理人员不传，后端按角色放行（否则列表有、详情 403）
+  const loaded = await occupy.loadDetail(id.value, auth.isApprover ? undefined : 'MINE')
   loading.value = false
   if (!loaded) loadError.value = occupy.error || '没有这张单据'
+  rebuildPoints()
 }
+
+/* ------------------------------ 申请点位 ------------------------------ */
+
+/** 点位来自用户填表时在选段页标记/生成的内容，用于地图标记与气泡 */
+const points = ref<AppPoint[]>([])
+
+function rebuildPoints(): void {
+  const item = app.value
+  if (!item) {
+    points.value = []
+    return
+  }
+  try {
+    points.value = buildAppPoints(item, map.features)
+  } catch (error) {
+    // 点位解析异常不影响单据其余内容，地图上少画几个点即可
+    points.value = []
+    console.error('[labor-detail] 解析点位失败', error)
+  }
+}
+
+/** 地图上的点位：只读（详情页不提供拖动），点位旁不显示序号角标 */
+const appMarkers = computed(() => {
+  const segments = app.value?.segments ?? []
+  return points.value.map((point) => {
+    const seg = segments.find((item) => item.featureId === point.featureId)
+    return {
+      id: point.id,
+      featureId: point.featureId,
+      atM: point.atM ?? 0,
+      color: point.color,
+      minM: seg ? Math.max(0, seg.startM) : 0,
+      maxM: seg && seg.endM > seg.startM ? seg.endM : undefined,
+    }
+  })
+})
+
+/**
+ * 地图气泡：标题/副标题按设计稿口径（「汽车吊 · 1 辆 · 半幅」+ 起止时间），
+ * 位置与避让仍由地图组件按点位屏幕坐标现算，和点位序号一一对应。
+ */
+const appBubbles = computed(() => pointBubbles(points.value))
+
+/**
+ * 路段高亮色：与导出 PDF 同一套取色（按 segments 顺序取 ROAD_PALETTE），
+ * 页面上每条路段一种颜色，和 PDF 里那条路的颜色一致，不再统一涂蓝。
+ */
+const roadColors = computed(() => roadColorsFor(app.value?.segments ?? []))
+
+// 地图数据后到也要重建一次，否则路段名会退化成 id
+watch(
+  () => map.features.length,
+  () => rebuildPoints(),
+)
 
 onMounted(() => {
   void load()
-  if (!complaints.loaded) void complaints.loadList()
 })
 
 async function withdraw(): Promise<void> {
@@ -69,12 +153,6 @@ async function withdraw(): Promise<void> {
   }
 }
 
-function actionText(value: string): string {
-  if (value === 'APPROVE') return '通过'
-  if (value === 'REJECT') return '驳回'
-  if (value === 'APPROVE_AFTER_EDIT') return '修改后通过'
-  return '取消占道'
-}
 </script>
 
 <template>
@@ -88,6 +166,11 @@ function actionText(value: string): string {
   </AppShell>
 
   <AppShell v-else title="申请详情" back="/labor">
+    <template #right>
+      <button type="button" class="topbar-btn" :disabled="exporting" @click="onExport">
+        {{ exporting ? '导出中' : '导出PDF' }}
+      </button>
+    </template>
       <div class="between">
         <b class="code">{{ app.code }}</b>
         <StatusPill :status="app.status" />
@@ -96,84 +179,79 @@ function actionText(value: string): string {
       <p class="sentence">{{ statusSentence(app.status, app.approval?.adjustNote) }}</p>
 
       <div class="detail-map">
-        <SiteMapView :selected-ids="app.segments.map((seg) => seg.featureId)" show-zoom />
+        <SiteMapView
+          :selected-ids="app.segments.map((seg) => seg.featureId)"
+          :road-colors="roadColors"
+          :markers="appMarkers"
+          :point-bubbles="appBubbles"
+          :marker-draggable="false"
+          reset-align="left-top"
+        />
       </div>
 
       <div v-if="app.approval?.adjustNote" class="banner">
         调整说明：{{ app.approval.adjustNote }}
       </div>
 
+      <!-- 占道信息汇总：与列表卡片、选段页同一套渲染（一条路段一组车辆行） -->
+      <section class="block">
+        <h3>占道信息汇总</h3>
+        <OccupySummary roads-only :app="app" :features="map.features" />
+      </section>
+
+      <!-- 申请内容：字段与顺序按设计稿（单位 / 联系人 / 原因 / 申请时段 / 占道时间 / 安全措施） -->
       <section class="block">
         <h3>申请内容</h3>
         <div class="kv"><span>申请单位</span><b>{{ app.applicantUnit }}</b></div>
-        <div class="kv"><span>占道类型</span><b>{{ occupyText(app.defaultOccupy) }}</b></div>
         <div class="kv"><span>联系人</span><b>{{ app.contact }} {{ app.phone }}</b></div>
+        <div class="kv"><span>申请原因</span><b>{{ app.reason?.trim() || '—' }}</b></div>
         <div class="kv">
-          <span>申请时间</span>
-          <b>{{ formatCnDate(app.date) }} {{ app.startTime }}–{{ app.endTime }}</b>
+          <span>申请时段</span>
+          <b>{{ applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime }) }}</b>
         </div>
         <div class="kv">
-          <span>占道位置</span>
-          <b>
-            {{
-              app.segments
-                .map((seg) => `${segmentText(seg, map.features)}（${occupyText(seg.occupyType)}）`)
-                .join('；') || '未选路段'
-            }}
-          </b>
+          <span>占道时间</span>
+          <b>{{
+            occupySpanText({
+              date: app.date,
+              endDate: app.applyEndDate,
+              startTime: app.startTime,
+              endTime: app.endTime,
+            })
+          }}</b>
         </div>
-        <div class="kv"><span>车辆设备</span><b>{{ vehiclesText(app.vehicles) }}</b></div>
         <div class="kv"><span>安全措施</span><b>{{ app.safety.join('、') || '未填' }}</b></div>
-        <div class="kv"><span>备注</span><b>{{ app.remark || '无' }}</b></div>
       </section>
 
+      <!-- 审批记录：提交申请等操作日志 + 审批节点，按时间升序（对齐设计稿） -->
       <section class="block">
-        <h3>审批结果</h3>
-        <template v-if="app.approval">
-          <div class="kv">
-            <span>审批人</span><b>{{ app.approval.dept }} {{ app.approval.approver }}</b>
+        <h3>审批记录</h3>
+        <template v-if="timeline.length">
+          <div v-for="row in timeline" :key="row.key" class="approval-node">
+            <template v-if="row.kind === 'log'">
+              <b>{{ row.action }}</b>
+              <span>{{ row.operator }} {{ formatIsoCn(row.time) }}</span>
+              <span v-for="change in row.changes" :key="change.field">
+                {{ change.field }}：{{ change.from }} → {{ change.to }}
+              </span>
+            </template>
+            <template v-else-if="row.pending">
+              <b>{{ row.dept }}</b>
+              <p>{{ row.pending }}</p>
+            </template>
+            <template v-else>
+              <b>{{ row.dept }}</b>
+              <p>【{{ row.verdict }}】{{ row.opinion }}</p>
+              <span>{{ row.approver }} {{ formatIsoCn(row.time) }}</span>
+              <span v-for="change in row.changes" :key="change.field">
+                {{ change.field }}：{{ change.from }} → {{ change.to }}
+              </span>
+            </template>
           </div>
-          <div class="kv"><span>审批时间</span><b>{{ formatIsoCn(app.approval.time) }}</b></div>
-          <div class="kv"><span>动作</span><b>{{ actionText(app.approval.action) }}</b></div>
-          <div class="kv"><span>意见</span><b>{{ app.approval.opinion }}</b></div>
         </template>
-        <p v-else class="hint">尚未审批</p>
+        <p v-else class="hint">还没有记录</p>
       </section>
-
-      <section v-if="mine && relatedComplaints.length" class="block">
-        <h3>现场投诉</h3>
-        <div v-for="item in relatedComplaints" :key="item.id" class="timeline">
-          <b>
-            {{ formatIsoCn(item.createdAt) }}
-            <ComplaintPill :status="item.status" />
-          </b>
-          <p>{{ item.reason }}</p>
-          <div v-if="item.photos.length" class="photo-grid">
-            <a v-for="(src, index) in item.photos" :key="`${item.id}-${index}`" :href="src" target="_blank" rel="noreferrer">
-              <img :src="src" alt="现场照片" />
-            </a>
-          </div>
-          <div v-if="item.status === 'REPLIED' && item.reply" class="reply-box">
-            <b>管理员回复</b>
-            <p>{{ item.reply.opinion }}</p>
-            <p class="hint">{{ item.reply.dept }} {{ item.reply.operator }} · {{ formatIsoCn(item.reply.time) }}</p>
-          </div>
-          <p v-else class="hint">等待管理员回复</p>
-        </div>
-      </section>
-
-      <section class="block">
-        <h3>处理记录</h3>
-        <div v-for="(item, index) in app.history" :key="`${item.time}-${index}`" class="timeline">
-          <b>{{ item.action }} · {{ item.operator }}</b>
-          <span>{{ formatIsoCn(item.time) }}</span>
-          <p v-for="change in item.changes || []" :key="change.field">
-            {{ change.field }}：{{ change.from }} → {{ change.to }}
-          </p>
-        </div>
-        <p v-if="!app.history.length" class="hint">暂无记录</p>
-      </section>
-    <template #action>
+    <template v-if="action" #action>
       <template v-if="action === 'withdraw'">
         <button type="button" class="btn ghost" :disabled="busy" @click="withdraw">撤回申请</button>
       </template>
@@ -185,11 +263,6 @@ function actionText(value: string): string {
       <template v-else-if="action === 'continue'">
         <button type="button" class="btn primary" @click="router.push(`/labor/edit/${app.id}`)">
           继续填写
-        </button>
-      </template>
-      <template v-else-if="action === 'complaint'">
-        <button type="button" class="btn primary" @click="router.push(`/labor/complaint/${app.id}`)">
-          现场投诉
         </button>
       </template>
     </template>

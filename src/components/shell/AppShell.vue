@@ -17,7 +17,7 @@ const props = withDefaults(
     title: string
     /** true = 返回上一页；字符串 = 返回到指定路由 */
     back?: boolean | string
-    tab?: 'home' | 'work' | 'map' | 'complaint' | 'mine'
+    tab?: 'home' | 'work' | 'map' | 'live' | 'mine'
     flush?: boolean
     /** 内容区不加内边距（地图页自己控制） */
     bare?: boolean
@@ -28,7 +28,7 @@ const props = withDefaults(
 const router = useRouter()
 const auth = useAuthStore()
 
-const home = computed(() => (auth.role === 'MANAGER' ? '/manager' : '/labor'))
+const home = computed(() => (auth.isApprover ? '/manager' : '/labor'))
 
 function goBack(): void {
   if (typeof props.back === 'string') {

@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
+import { useAuthStore } from '@/stores/auth'
+import type { AppStatus } from '@/types'
 import { todayISO, tomorrowISO, yesterdayISO } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import ApplyFields from '@/components/ui/ApplyFields.vue'
@@ -33,13 +35,17 @@ const tab = ref<Tab>('all')
 const day = ref<Day>('all')
 const now = new Date()
 
+const auth = useAuthStore()
+/** 当前账号要处理的那一级：片区经理看 PENDING，场保部看 SITE_PENDING */
+const myPending = computed<AppStatus>(() => (auth.isAreaManager ? 'PENDING' : 'SITE_PENDING'))
+
 const pending = computed(
-  () => occupy.workbench?.pendingCount ?? occupy.apps.filter((app) => app.status === 'PENDING').length,
+  () => occupy.workbench?.pendingCount ?? occupy.apps.filter((app) => app.status === myPending.value).length,
 )
 const conflictCount = computed(
   () =>
     occupy.workbench?.conflictCount ??
-    occupy.apps.filter((app) => app.status === 'PENDING' && app.conflict).length,
+    occupy.apps.filter((app) => app.status === myPending.value && app.conflict).length,
 )
 
 onMounted(() => {
@@ -63,7 +69,7 @@ const listed = computed(() =>
   occupy.apps
     .filter((app) => app.status !== 'DRAFT')
     .filter((app) => {
-      if (tab.value === 'pending') return app.status === 'PENDING'
+      if (tab.value === 'pending') return app.status === myPending.value
       if (tab.value === 'rejected') return app.status === 'REJECTED'
       if (tab.value === 'approved') return app.status === 'APPROVED' || app.status === 'EXPIRED'
       return true
@@ -103,7 +109,7 @@ const emptyText = computed(() => {
     </div>
 
     <button
-      v-if="conflictCount > 0"
+      v-if="conflictCount > 0 && auth.isManager"
       type="button"
       class="banner purple link-banner"
       @click="router.push('/manager/meeting')"
@@ -145,7 +151,7 @@ const emptyText = computed(() => {
       <ApplyFields
         :app="app"
         :features="map.features"
-        :conflict="app.status === 'PENDING' && app.conflict"
+        :conflict="app.status === myPending && app.conflict"
       />
     </button>
 
@@ -157,7 +163,14 @@ const emptyText = computed(() => {
     />
 
     <template #right>
-      <button type="button" class="topbar-btn" @click="router.push('/manager/meeting')">协调会</button>
+      <button
+        v-if="auth.isManager"
+        type="button"
+        class="topbar-btn"
+        @click="router.push('/manager/meeting')"
+      >
+        协调会
+      </button>
     </template>
   </AppShell>
 </template>
