@@ -1095,27 +1095,35 @@ input[type='range'] {
 /* ======================= 选择占道位置（劳务端） ======================= */
 /* 结构对齐设计稿：地图 + 底部面板（路段胶囊 / 路段卡片 / 车辆行） */
 
-.pick-work {
+/* 「选择占道位置」和「申请详情」共用同一套地图抽屉（.pick-* / .sheet-*）：
+   两边只是抽屉里装的内容不同，外壳的圆角、投影、抓手、档位动画必须一模一样。 */
+
+.pick-work,
+.sheet-work {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-.pick-work .map-stage {
+.pick-work .map-stage,
+.sheet-work .map-stage {
   flex: 1;
-  min-height: 120px;
+  /* 与 useMapSheet 的 SHEET_MIN_MAP_H 对应：面板再高也要给地图留出这么多 */
+  min-height: 150px;
   height: auto;
   border-radius: 0;
   position: relative;
 }
 
-.pick-work.is-full .map-stage {
+.pick-work.is-full .map-stage,
+.sheet-work.is-full .map-stage {
   flex: 1;
   min-height: 0;
 }
 
-.pick-work.is-full .pick-panel {
+.pick-work.is-full .pick-panel,
+.sheet-work.is-full .sheet-panel {
   display: none;
 }
 
@@ -1141,15 +1149,81 @@ input[type='range'] {
   right: auto;
 }
 
-.pick-panel {
-  flex: 1;
-  min-height: 160px;
+/*
+ * 底部信息面板：高度由 useMapSheet 按档位算成 px 写进来（peek / half / tall），
+ * 拖动抓手时去掉过渡跟手，松手吸附回档位时再平滑过渡。
+ */
+.pick-panel,
+.sheet-panel {
+  flex: none;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: #fff;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -8px 20px rgba(20, 40, 80, 0.08);
+  transition: height 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: height;
 }
 
-.pick-scroll {
+.pick-panel.is-dragging,
+.sheet-panel.is-dragging {
+  transition: none;
+}
+
+/* 抓手：整条都可拖，顶部一根短横条给「能拉」的暗示 */
+.pick-grab,
+.sheet-grab {
+  position: relative;
+  flex: none;
+  height: 56px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 0 14px 10px;
+  background: #fff;
+  border-radius: 14px 14px 0 0;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.pick-grab > i,
+.sheet-grab > i {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: 2px;
+  background: #ccd6e5;
+}
+
+.pick-grab > b,
+.sheet-grab > b {
+  font-size: 14px;
+  color: #1e2a44;
+}
+
+.pick-grab > em,
+.sheet-grab > em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+  color: #8695ab;
+}
+
+.pick-panel.is-peek .location-pin,
+.pick-panel.is-peek .pick-scroll,
+.sheet-panel.is-peek .sheet-scroll {
+  visibility: hidden;
+}
+
+.pick-scroll,
+.sheet-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1158,6 +1232,34 @@ input[type='range'] {
 
 .pick-scroll > .btn.block {
   margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pick-panel,
+  .sheet-panel {
+    transition: none;
+  }
+}
+
+/* ======================= 申请详情（复用同一套抽屉） ======================= */
+/* 抽屉里装的是一堆白卡片，白卡片叠在白面板上边界会糊掉：
+   内容区给一层极浅的底，卡片才立得起来，面板本身仍是同样的白面 + 圆角 + 上投影。 */
+.sheet-scroll.detail-scroll {
+  background: #f6f8fb;
+}
+
+/* 没有底部操作条时（已审批等只读单据），内容自己让开 iPhone 的横条 */
+.sheet-scroll.detail-scroll.is-last {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+
+/* 单据头：单号 + 状态，贴在抽屉最上面一行 */
+.sheet-head {
+  padding: 2px 2px 0;
+}
+
+.sheet-head .code {
+  font-size: 14px;
 }
 
 /* 车辆图例：浮在地图底边，纯说明，不吃指针事件 */
@@ -1176,8 +1278,10 @@ input[type='range'] {
   right: 8px;
   margin: 0;
   padding: 6px 8px;
-  flex-wrap: nowrap;
-  justify-content: space-between;
+  /* 整组居中：项少时（详情页常只有 2~3 种车型）不像 space-between 那样各自贴边 */
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 16px;
   background: rgba(255, 255, 255, 0.94);
   border-radius: 10px;
   box-shadow: 0 2px 8px rgba(20, 40, 80, 0.12);
@@ -1189,6 +1293,20 @@ input[type='range'] {
 .vehicle-legend.map-legend.live-legend {
   justify-content: center;
   gap: 22px;
+}
+
+/* 窄屏收窄项间距：选段页固定 6 种车型，390 下左右只剩 15px 余量，360 会挤成两行 */
+@media (max-width: 374px) {
+  .vehicle-legend.map-legend {
+    column-gap: 10px;
+  }
+}
+
+@media (max-width: 339px) {
+  .vehicle-legend.map-legend {
+    column-gap: 6px;
+    font-size: 10px;
+  }
 }
 
 .vehicle-legend span {
@@ -1359,12 +1477,100 @@ input[type='range'] {
   padding: 2px 4px;
 }
 
-.stop-pair input {
-  width: 48px;
+/*
+ * 数量步进器（CountStepper）
+ * iOS Safari 不给 type=number 画上下箭头，原生控件在手机上等于「看不见能加减」，
+ * 所以文本框自己配一对箭头；输入框允许暂时为空（清空），失焦/点箭头再兜底到合法值。
+ */
+.count-box {
   flex: none;
-  min-height: 32px;
-  padding: 2px 4px;
+  display: flex;
+  align-items: stretch;
+  width: 58px;
+  height: 32px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.count-box > .count-input {
+  flex: none;
+  width: 34px;
+  min-height: 0;
+  height: 100%;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 14px;
   text-align: center;
+  /* 数字键盘 + 关掉拼写/自动纠正的残留横线 */
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.count-box > .count-input:focus {
+  background: transparent;
+  border-color: transparent;
+}
+
+.count-step {
+  flex: none;
+  width: 22px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+
+.count-step button {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  background: #f5f8fc;
+  color: #5b6b83;
+  line-height: 0;
+  /* 按住连续加减时不要触发页面滚动 / 长按选中 */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.count-step button + button {
+  border-top: 1px solid var(--line);
+}
+
+.count-step button:active {
+  background: #e7eef9;
+}
+
+.count-step svg {
+  width: 7px;
+  height: 4px;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+/* 表单里的车辆行：与同排的 44px 控件齐高 */
+.vehicle-row .count-box {
+  flex: 0.7;
+  width: auto;
+  min-width: 76px;
+  height: 44px;
+}
+
+.vehicle-row .count-box > .count-input {
+  flex: 1;
+  width: auto;
+  font-size: 15px;
+}
+
+.vehicle-row .count-step {
+  width: 26px;
 }
 
 .stop-time {
@@ -1714,4 +1920,46 @@ input[type='range'] {
 .live-pin:disabled {
   color: var(--hint);
   box-shadow: 0 2px 8px rgba(20, 40, 80, 0.1);
+}
+
+/* ===================== 占道申请：筛选 Tab 与预审批角标 ===================== */
+/*
+ * 六个筛选（全部/待审批/预审批/已审批/已驳回/草稿）改成「等宽平分一行」：
+ * base.css 的胶囊是按文字宽度给 padding 的，六个排一行必然溢出（最后两个被推出屏幕），
+ * 换行又会多占一行高度。这里改成 flex:1 平分容器、内边距固定，文字始终居中且不换行，
+ * 320px 窄屏也不会掉行（字号在下面按屏宽微调）。
+ */
+.tab-filter-row > .status-pills {
+  /* 父级 .tab-filter-row 是 flex 行，不撑开这里的话胶囊只会拿到文字宽度（右侧留一大片空白），
+     flex:1 让它吃满整行，六个按钮再等分 */
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.tab-filter-row > .status-pills > button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* 320~360 的窄屏再收一点，保证三个字的「待审批/预审批/已审批/已驳回」不被切字 */
+@media (max-width: 360px) {
+  .tab-filter-row > .status-pills {
+    gap: 4px;
+  }
+
+  .tab-filter-row > .status-pills > button {
+    padding: 0 2px;
+    font-size: 12px;
+  }
+}
+
+/* 预审批（片区经理已通过、待场保部）用暖色，和蓝色的「待审批」区分开 */
+.pill.pre {
+  background: #fdf1dc;
+  color: #b26b00;
 }

@@ -87,7 +87,7 @@ export function approvalTimeline(app: Application): ApprovalRow[] {
 
   // 旧单据（两级上线前只有一次场保部审批）已通过时，片区经理节点用该结论补齐
   const legacyArea =
-    !app.areaApproval && (app.status === 'APPROVED' || app.status === 'EXPIRED') ? app.approval : undefined
+    !app.areaApproval && app.status === 'APPROVED' ? app.approval : undefined
   const areaRecord = app.areaApproval ?? legacyArea
   if (areaRecord) {
     rows.push({

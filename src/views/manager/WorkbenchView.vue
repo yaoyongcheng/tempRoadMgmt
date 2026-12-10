@@ -71,7 +71,7 @@ const listed = computed(() =>
     .filter((app) => {
       if (tab.value === 'pending') return app.status === myPending.value
       if (tab.value === 'rejected') return app.status === 'REJECTED'
-      if (tab.value === 'approved') return app.status === 'APPROVED' || app.status === 'EXPIRED'
+      if (tab.value === 'approved') return app.status === 'APPROVED'
       return true
     })
     .filter(

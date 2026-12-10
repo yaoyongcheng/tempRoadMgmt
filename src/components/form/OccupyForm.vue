@@ -20,6 +20,7 @@ import {
 import { stopSpan } from '@/utils/form'
 import { roadNames } from '@/utils/format'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
+import CountStepper from './CountStepper.vue'
 import FormDot from './FormDot.vue'
 
 /**
@@ -70,11 +71,22 @@ function openCycle(): void {
     closed: isShiftClosed(date, now),
     endsToday: nextDateISO(date) === today,
   }))
+  // 还没有申请时段时，进来就落在第一个可选周期上（第一个已关闭则顺延到下一个）：
+  // 选中即回填，用户不点直接「关闭」也算选好了
+  if (!props.value.date) {
+    const first = cycles.value.find((item) => !item.closed)
+    if (first) applyCycle(first.date)
+  }
   cycleOpen.value = true
 }
 
+/** 只写申请时段（日期 + 次日），钟点恒为 18:00–18:00 */
+function applyCycle(date: string): void {
+  set({ date, endDate: nextDateISO(date) })
+}
+
 /**
- * 选周期：只写申请时段（日期 + 次日），钟点恒为 18:00–18:00。
+ * 点周期：校验通过才关面板并回填。
  *
  * 占道时间不在这里预填 —— 它由选段页里所有车辆的最早开始/最晚结束算出来，
  * 没有车辆时就是空态「选择占道位置后自动生成」。
@@ -88,7 +100,7 @@ function pickCycle(date: string): void {
   cycleOpen.value = false
   // 只写申请时段：占道时间由车辆汇总而来（占道时间那一行直接读车辆），
   // 已有车辆时换周期不用动它们，进选段页会自动夹到新窗口里
-  set({ date, endDate: nextDateISO(date) })
+  applyCycle(date)
 }
 
 /** 有申请时段才允许去选占道位置（设计稿：请先选择申请时段） */
@@ -137,9 +149,9 @@ function onVehicleType(index: number, value: string): void {
   set({ vehicles })
 }
 
-function onVehicleCount(index: number, value: string): void {
+function setVehicleCount(index: number, count: number): void {
   const vehicles = props.value.vehicles.slice()
-  vehicles[index] = { ...vehicles[index], count: Math.max(1, Number(value) || 1) }
+  vehicles[index] = { ...vehicles[index], count }
   set({ vehicles })
 }
 
@@ -393,13 +405,10 @@ function toggleSafety(name: string): void {
           <option value="">类型</option>
           <option v-for="item in meta.data.vehicleTypes" :key="item">{{ item }}</option>
         </select>
-        <input
-          type="number"
-          min="1"
-          inputmode="numeric"
-          :value="line.count"
-          aria-label="数量"
-          @input="onVehicleCount(index, ($event.target as HTMLInputElement).value)"
+        <CountStepper
+          :model-value="line.count"
+          :label="`第 ${index + 1} 行车辆数量`"
+          @update:model-value="setVehicleCount(index, $event)"
         />
         <input
           v-if="line.type === '其他'"

@@ -8,11 +8,13 @@ import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
+import { useMapSheet } from '@/composables/useMapSheet'
 import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } from '@/utils/form'
 import { roadLengthM } from '@/utils/format'
 import { roadPaletteColor, stopTitle } from '@/utils/occupyView'
 import {
   defaultOpenStop,
+  firstOpenShift,
   nextDateISO,
   offsetHm,
   offsetOf,
@@ -28,6 +30,7 @@ import {
 } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
+import CountStepper from '@/components/form/CountStepper.vue'
 import TimeWheelPicker from '@/components/ui/TimeWheelPicker.vue'
 
 /**
@@ -52,7 +55,41 @@ const back = computed(() => (editingId.value ? `/labor/edit/${editingId.value}` 
 
 const activeId = ref<string | null>((form.value.segments ?? [])[0]?.featureId ?? null)
 const pending = ref(false)
-const mapFull = ref(false)
+
+/* --------------------------- 地图 / 信息面板比例 --------------------------- */
+
+/**
+ * 地图 + 下方「占道信息」抽屉：与申请详情页共用 useMapSheet。
+ *
+ * 档位、吸附速度、抓手手势都只有一份（peek / half / tall），
+ * 两个页面的抽屉因此不会各自演化成两种手感。
+ */
+const workEl = ref<HTMLElement | null>(null)
+const {
+  panelH,
+  stop: panelStop,
+  dragging: panelDragging,
+  full: mapFull,
+  toggleFull,
+  collapse: collapsePanel,
+  expand: expandPanel,
+  onGrabDown,
+  onGrabMove,
+  onGrabUp,
+  onGrabClick,
+} = useMapSheet(workEl)
+
+/** 地图交互（点空白 / 缩放 / 平移）：收起面板 */
+function onMapAct(): void {
+  collapsePanel()
+}
+
+/** 点地图选中道路：新增了路段就展开面板，方便接着填车辆 */
+function onRoadClick(id: string): void {
+  const before = form.value.segments.length
+  addRoad(id)
+  if (form.value.segments.length > before) expandPanel('half')
+}
 /** 地图组件实例：用于「复位」按钮恢复初始视图 */
 const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
 /** 下方卡片的滚动容器与 Tab 横条，联动时把选中项滚进可视区 */
@@ -202,10 +239,22 @@ const markers = computed(() =>
 
 /**
  * 申请时段由新建页先选好：这里不再改日期，只校验它还有效。
- * 没选或周期已经关闭（昨天之前的周期 / 结束日已过 16:00）就退回新建页重选。
+ * 新页面会把默认时段（第一个可选周期）在初始化时就写进草稿；万一草稿里没有
+ * （比如直接打开选段页），这里用同一个默认周期兜底，而不是把用户退回新建页。
+ * 只有「草稿里的周期已经关闭」才退回重选。
  */
 function normalizeDate(): void {
-  const issue = form.value.date ? shiftDateIssue(form.value.date) : '请先选择申请时段'
+  if (!form.value.date) {
+    const fallback = firstOpenShift()
+    if (!fallback) {
+      ui.toast('请先选择申请时段')
+      router.replace(back.value)
+      return
+    }
+    set({ date: fallback, endDate: nextDateISO(fallback) })
+    return
+  }
+  const issue = shiftDateIssue(form.value.date)
   if (issue) {
     ui.toast(issue)
     router.replace(back.value)
@@ -574,10 +623,10 @@ function confirm(): void {
 
 <template>
   <AppShell title="选择占道位置" :back="back" flush bare>
-    <div :class="mapFull ? 'pick-work is-full' : 'pick-work'">
+    <div ref="workEl" :class="mapFull ? 'pick-work is-full' : 'pick-work'">
       <div class="map-stage">
         <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
-        <button type="button" class="map-full" :aria-pressed="mapFull" @click="mapFull = !mapFull">
+        <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
           {{ mapFull ? '退出全屏' : '全屏' }}
         </button>
         <SiteMapView
@@ -590,7 +639,9 @@ function confirm(): void {
           :active-marker-id="activeMarkerId"
           :tap-locked="mapFull"
           :show-reset="false"
-          @road-click="addRoad"
+          @road-click="onRoadClick"
+          @bubble-click="onMapAct"
+          @user-act="onMapAct"
           @marker-move="onMarkerMove"
           @marker-pick="focusStop"
         />
@@ -602,7 +653,31 @@ function confirm(): void {
         </div>
       </div>
 
-      <div v-if="!mapFull" class="pick-panel">
+      <div
+        v-if="!mapFull"
+        :class="['pick-panel', { 'is-dragging': panelDragging, 'is-peek': panelStop === 'peek' }]"
+        :style="{ height: panelH ? panelH + 'px' : undefined }"
+      >
+        <!-- 抓手：拖动调整地图与面板比例，点一下在收起 / 半开之间切换 -->
+        <div
+          class="pick-grab"
+          role="button"
+          tabindex="0"
+          :aria-label="panelStop === 'peek' ? '上拉查看占道信息' : '下滑收起占道信息'"
+          :aria-expanded="panelStop !== 'peek'"
+          @pointerdown="onGrabDown"
+          @pointermove="onGrabMove"
+          @pointerup="onGrabUp"
+          @pointercancel="onGrabUp"
+          @click="onGrabClick"
+          @keydown.enter.prevent="onGrabClick"
+          @keydown.space.prevent="onGrabClick"
+        >
+          <i aria-hidden="true" />
+          <b>占道信息</b>
+          <em>{{ panelStop === 'peek' ? '上拉查看' : '下滑收起' }}</em>
+        </div>
+
         <div v-if="tabBar" ref="tabBarEl" class="location-pin">
           <button
             v-for="seg in form.segments"
@@ -660,17 +735,10 @@ function confirm(): void {
                 >
                   <option v-for="name in meta.data.vehicleTypes" :key="name">{{ name }}</option>
                 </select>
-                <input
-                  type="number"
-                  min="1"
-                  inputmode="numeric"
-                  aria-label="数量"
-                  :value="stop.count"
-                  @input="
-                    patchStop(seg.featureId, stop.id, {
-                      count: Math.max(1, Number(($event.target as HTMLInputElement).value) || 1),
-                    })
-                  "
+                <CountStepper
+                  :model-value="stop.count"
+                  :label="`车辆 ${index + 1} 数量`"
+                  @update:model-value="patchStop(seg.featureId, stop.id, { count: $event })"
                 />
                 <span>辆</span>
                 <div class="stop-occupy">

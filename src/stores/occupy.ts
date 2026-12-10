@@ -233,7 +233,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     }
   }
 
-  /** 把某天所有待审批 / 已通过单据的详情补齐，供页面做冲突计算 */
+  /** 把某天所有待审批 / 已审批单据的详情补齐，供页面做冲突计算 */
   async function ensureDayDetails(date: string): Promise<void> {
     if (!date) return
     const existing = dayPromises.get(date)
@@ -340,7 +340,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     return app
   }
 
-  /** 总图上现场补录，后端直接置为已通过 */
+  /** 总图上现场补录，后端直接置为已审批 */
   async function createManager(form: FormValue): Promise<Application> {
     const app = mapDetail(await managerCreate(toSaveRequest(form, true)))
     await refreshAfterWrite(app)

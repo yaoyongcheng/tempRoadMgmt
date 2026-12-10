@@ -903,17 +903,7 @@ background:#edeff2}
 .thumb{
 height:150px;
 margin:8px 0}
-.detail-map{
-height:auto;
-aspect-ratio:400 / 520;
-margin:8px 0;
-border-radius:12px;
-overflow:hidden;
-background:#edeff2}
-.detail-map .map-block{
-height:100%}
-.detail-map .map-viewport{
-height:100%}
+/* 详情页地图已并入共用抽屉（见 app.css 的 .sheet-*），旧的 .detail-map/.detail-grab 已移除 */
 .edit-map{
 margin-top:8px}
 .seg-list{

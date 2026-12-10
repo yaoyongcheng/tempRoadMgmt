@@ -97,18 +97,21 @@ export function guessShort(unit: string): string {
 export function statusSentence(status: AppStatus, adjustNote?: string): string {
   // 文案句式对齐设计稿：先片区经理、后场保部，逐级提示卡在哪一步
   if (status === 'PENDING') return '待审批，等待片区经理审批'
-  if (status === 'SITE_PENDING') return '待审批，片区经理已审批，等待场保部审批'
+  if (status === 'SITE_PENDING') return '预审批，片区经理已通过，等待场保部审批'
   if (status === 'APPROVED')
-    return adjustNote ? '已通过。场保部已调整本单，请按调整说明落实现场' : '已通过，请按安全措施落实现场'
+    return adjustNote ? '已审批。场保部已调整本单，请按调整说明落实现场' : '已审批，请按安全措施落实现场'
   if (status === 'REJECTED') return '已驳回，可修改后重新提交'
-  if (status === 'EXPIRED') return '占道已结束，本单已完成'
   return '草稿未提交'
 }
 
+/**
+ * 状态标签（列表角标、详情页、筛选 Tab 共用一套口径）：
+ *   PENDING 待审批 → SITE_PENDING 预审批（片区经理已通过）→ APPROVED 已审批（场保部终审通过）。
+ */
 export function statusLabel(status: AppStatus): string {
-  if (status === 'PENDING' || status === 'SITE_PENDING') return '待审批'
-  if (status === 'APPROVED') return '已通过'
+  if (status === 'PENDING') return '待审批'
+  if (status === 'SITE_PENDING') return '预审批'
+  if (status === 'APPROVED') return '已审批'
   if (status === 'REJECTED') return '已驳回'
-  if (status === 'EXPIRED') return '已完成'
   return '草稿'
 }

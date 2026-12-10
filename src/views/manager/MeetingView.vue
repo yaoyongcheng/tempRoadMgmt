@@ -176,7 +176,7 @@ function onConfirm(): void {
     </template>
 
     <BottomSheet :open="ask" title="仍有冲突" @close="ask = false">
-      <p>还有 {{ groups.length }} 处冲突。确认后，剩余待审批将全部置为已通过，并生成次日总图。</p>
+      <p>还有 {{ groups.length }} 处冲突。确认后，剩余待审批将全部置为已审批，并生成次日总图。</p>
       <button type="button" class="btn primary block" @click="finish(true)">确认生成</button>
     </BottomSheet>
   </AppShell>

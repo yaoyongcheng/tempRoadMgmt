@@ -4,8 +4,11 @@ export type Role = 'LABOR' | 'AREA_MANAGER' | 'MANAGER'
 /** 占道方式：全幅 / 半幅 */
 export type OccupyType = 'FULL' | 'HALF'
 
-/** 单据状态：草稿 / 待审批 / 已通过 / 已驳回 / 已完成 */
-export type AppStatus = 'DRAFT' | 'PENDING' | 'SITE_PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED'
+/**
+ * 单据状态：草稿 / 待审批 / 预审批 / 已审批 / 已驳回（只有这五种，与后端 core.AppStatus 一一对应）。
+ * 占道有没有结束属于时间判断，不再用状态表达。
+ */
+export type AppStatus = 'DRAFT' | 'PENDING' | 'SITE_PENDING' | 'APPROVED' | 'REJECTED'
 
 export type VehicleType = '汽车吊' | '天泵' | '随车吊' | '地泵' | '登高车' | '混凝土泵车' | '其他'
 

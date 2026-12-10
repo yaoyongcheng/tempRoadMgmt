@@ -11,13 +11,30 @@ import ApplyFields from '@/components/ui/ApplyFields.vue'
 import StateView from '@/components/ui/StateView.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 
-type TabId = 'ALL' | AppStatus
+type TabId = 'ALL' | 'PENDING' | 'SITE_PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT'
 
+/**
+ * 筛选 Tab 与状态口径（与后端状态机一一对应，改文案时不要动这里的 id）：
+ *   - 待审批 = PENDING：已提交，等片区经理审；
+ *   - 预审批 = SITE_PENDING：片区经理已通过，等场保部终审；
+ *   - 已审批 = APPROVED：场保部通过，最终结论；
+ *   - 已驳回 = REJECTED、草稿 = DRAFT。
+ * 状态只有这五种，「全部」不传 status（后端限定在五种合法状态内），
+ * 因此「全部」的条数恒等于五档之和。
+ */
 const TABS: { id: TabId; label: string }[] = [
   { id: 'ALL', label: '全部' },
-  { id: 'DRAFT', label: '待提交' },
   { id: 'PENDING', label: '待审批' },
+  { id: 'SITE_PENDING', label: '预审批' },
+  { id: 'APPROVED', label: '已审批' },
+  { id: 'REJECTED', label: '已驳回' },
+  { id: 'DRAFT', label: '草稿' },
 ]
+
+/** Tab → 后端状态过滤：一个 Tab 只查自己那一段状态，不再把两级待审混在一起 */
+function statusesOf(id: TabId): AppStatus[] {
+  return id === 'ALL' ? [] : [id]
+}
 
 /** 每页 10 条；滚动到列表末尾再取下一页 */
 const PAGE_SIZE = 10
@@ -116,9 +133,7 @@ function retryMore(): void {
  * 再叠加当前 tab 的状态过滤。
  */
 function reload(): void {
-  // 「待审批」包含两级：待片区经理（PENDING）与待场保部（SITE_PENDING）
-  const statuses: AppStatus[] =
-    tab.value === 'ALL' ? [] : tab.value === 'PENDING' ? ['PENDING', 'SITE_PENDING'] : [tab.value]
+  const statuses = statusesOf(tab.value)
   void occupy.loadListPaged(PAGE_SIZE, {
     ...(auth.isApprover ? {} : { scope: 'MINE' }),
     ...(statuses.length ? { status: statuses } : {}),
@@ -193,7 +208,11 @@ function openNew(): void {
               : '这个状态下还没有申请'
             : ''
         "
-        :empty-sub="tab === 'ALL' && !keyword.trim() ? '点右下角「新建占道申请」开始填写' : ''"
+        :empty-sub="
+          (tab === 'ALL' || tab === 'DRAFT') && !keyword.trim()
+            ? '点右下角「新建占道申请」开始填写'
+            : ''
+        "
         @retry="reload"
       />
 

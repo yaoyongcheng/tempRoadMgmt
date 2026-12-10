@@ -70,8 +70,17 @@ function goBack(): void {
 </template>
 
 <style scoped>
+/*
+ * bare：内容自己管理高度（地图 / 抽屉类页面）。
+ *
+ * 这里必须是 height:100% 而不是 min-height:100%：min-height 只保证「至少」，内容比容器高时
+ * 这一层会被内容撑大，里面的 flex:1 容器（.pick-work / .sheet-work）就会拿到一个比真实可视区
+ * 大得多的 clientHeight —— 抽屉按它算档位，第一屏的高度直接超出屏幕。给成确定高度后，
+ * 溢出交给内部自己的滚动容器处理。
+ */
 .page-bare {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }

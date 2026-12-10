@@ -262,6 +262,16 @@ export function shiftCycleStarts(now = new Date()): string[] {
   return out
 }
 
+/**
+ * 默认周期：可选周期里的第一个，若它已关闭（结束日 16:00 之后）就顺延到下一个。
+ *
+ * 新建申请直接用这个值预填「申请时段」，不用用户先点一次；
+ * 16:00 之前默认昨天起的周期，16:00 之后自动落到今天起的那个。
+ */
+export function firstOpenShift(now = new Date()): string {
+  return shiftCycleStarts(now).find((date) => !isShiftClosed(date, now)) ?? ''
+}
+
 /** 申请时段文案：12月9日 18:00 至 12月10日 18:00 */
 export function shiftWindowText(startDate: string): string {
   return `${monthDayText(startDate)} 18:00 至 ${monthDayText(nextDateISO(startDate))} 18:00`

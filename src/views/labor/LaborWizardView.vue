@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { emptyLaborForm, formFromApp, step1Issue, step2Issue, stopIssue, withStopSummary } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
-import { nextDateISO, shiftDateIssue } from '@/utils/time'
+import { nextDateISO, firstOpenShift, shiftDateIssue } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import OccupyForm from '@/components/form/OccupyForm.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -25,16 +25,31 @@ const editingId = computed(() => (typeof route.params.id === 'string' ? route.pa
 const editing = ref<Application | undefined>()
 
 /**
- * 新建单的申请时段、占道位置、占道时间都由用户自己选：这里不再预填日期，
- * 只把草稿原样带回来。只有「周期已经过期」（昨天之前）时才清掉，
- * 免得用户在一个已经关闭的周期上继续填。
+ * 新建单的申请时段默认落在「第一个可选周期」：18:00 前是昨天起的那个，
+ * 18:00 之后是今天起的那个；若该周期已在结束日 16:00 关闭，则顺延到下一个
+ * （见 firstOpenShift）。占道位置、占道时间仍然留空，由用户自己选。
+ *
+ * 草稿里的日期若已经过期（早于最早可选周期，或已过 16:00 关闭），
+ * 也改落到这个默认周期上，免得用户在一个已经关闭的周期上继续填。
  */
 function initialForm(): FormValue {
   const saved =
     occupy.draft && !occupy.draft.editingId ? occupy.draft.form : emptyLaborForm(auth.profile)
+  const fallback = firstOpenShift()
   const issue = saved.date ? shiftDateIssue(saved.date) : null
-  if (!issue) return saved
-  return { ...saved, date: '', endDate: '', startTime: '', endTime: '' }
+  if (issue) {
+    return {
+      ...saved,
+      date: fallback,
+      endDate: fallback ? nextDateISO(fallback) : '',
+      startTime: '',
+      endTime: '',
+    }
+  }
+  if (!saved.date && fallback) {
+    return { ...saved, date: fallback, endDate: nextDateISO(fallback) }
+  }
+  return saved
 }
 
 const form = ref<FormValue | null>(editingId.value ? null : initialForm())
@@ -65,7 +80,9 @@ watch(
   (value) => {
     if (value) occupy.setDraft({ editingId: editingId.value, form: value })
   },
-  { deep: true },
+  // immediate：初始表单里的默认申请时段也要立刻写进草稿 —— 选段页读的是草稿，
+  // 不写的话它会以为「还没选时段」，一进去就把人退回新建页
+  { deep: true, immediate: true },
 )
 
 function messageOf(error: unknown, fallback: string): string {

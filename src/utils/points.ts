@@ -54,7 +54,6 @@ function stateOf(status: AppStatus, startAt: Date, endAt: Date, now: Date): Poin
   if (status === 'DRAFT') return 'DRAFT'
   if (status === 'PENDING' || status === 'SITE_PENDING') return 'PENDING'
   if (status === 'REJECTED') return 'REJECTED'
-  if (status === 'EXPIRED') return 'FINISHED'
   const t = now.getTime()
   if (t < startAt.getTime()) return 'UPCOMING'
   if (t < endAt.getTime()) return 'ACTIVE'

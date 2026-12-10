@@ -112,7 +112,28 @@ const emit = defineEmits<{
    * 按下即触发（不等抬手），手指一落卡片就跟着换，联动没有延迟。
    */
   markerPick: [id: string, featureId: string]
+  /**
+   * 用户主动操作了地图：点空白（tap）/ 缩放（zoom）/ 平移（pan）。
+   * 页面据此把下方信息面板收下去，把高度让给地图（对齐高德地图的习惯）。
+   */
+  userAct: [kind: 'tap' | 'zoom' | 'pan']
 }>()
+
+/**
+ * 操作通知的节流：缩放与平移每帧都在动，父页面只需要知道「用户在操作」，
+ * 150ms 内只发一次，避免收起动画被反复重置。
+ */
+let actAt = 0
+function emitUserAct(kind: 'tap' | 'zoom' | 'pan'): void {
+  if (kind === 'tap') {
+    emit('userAct', kind)
+    return
+  }
+  const now = performance.now()
+  if (now - actAt < 150) return
+  actAt = now
+  emit('userAct', kind)
+}
 
 const map = useMapStore()
 const viewport = ref<HTMLDivElement | null>(null)
@@ -1072,6 +1093,7 @@ function zoomAt(px: number, py: number, factor: number, dx = 0, dy = 0): void {
   const next = clampScale(tf.s * factor)
   const k = next / tf.s
   apply({ s: next, x: px - k * (px - tf.x) + dx, y: py - k * (py - tf.y) + dy })
+  emitUserAct('zoom')
 }
 
 /** 按钮缩放：没有指针位置时以视口中心为锚点（地图产品习惯） */
@@ -1086,6 +1108,7 @@ function reset(): void {
   pointers.clear()
   dragging.value = false
   Object.assign(tf, { x: 0, y: 0, s: 1 })
+  emitUserAct('zoom')
 }
 
 /* 惯性：松手后按摩擦衰减继续平移，碰到边界立即停 */
@@ -1204,6 +1227,16 @@ function hitRoad(at: { x: number; y: number }): string | null {
  * 气泡命中：气泡已经是屏幕坐标了，直接拿指针位置和屏幕矩形比，
  * 不用再把点换算回 viewBox（那样反而容易和渲染差一截）。
  */
+/**
+ * 点位气泡（带引线的 pin 气泡）自己吃掉了 pointerdown / pointerup（防止从气泡上起手拖动地图），
+ * 所以地图容器判不到这次点击。补一个 click：点气泡仍然是「看这条信息/收起下方面板」，
+ * 与没有引线的 .map-bubble 口径一致，不会出现「点气泡完全没反应」。
+ */
+function onPinBubbleClick(id: string): void {
+  emit('bubbleClick', id)
+  emitUserAct('tap')
+}
+
 function hitBubble(clientX: number, clientY: number): string | null {
   const box = viewport.value?.getBoundingClientRect()
   if (!box) return null
@@ -1403,6 +1436,9 @@ function onPointerMove(event: PointerEvent): void {
     return
   }
   if (list.length === 1) {
+    // 手势已经构成拖动（哪怕地图正贴着边界、位移交给了页面）：通知页面把面板收起。
+    // 判定用「手指位移」而不是「地图有没有真的动」，否则初始就贴合取景时永远收不起来。
+    if (gesture.moved) emitUserAct('pan')
     const dx = event.clientX - prev.x
     const dy = event.clientY - prev.y
     const beforeX = tf.x
@@ -1522,7 +1558,10 @@ function onPointerUp(event: PointerEvent): void {
   gesture.lastTapX = event.clientX
   gesture.lastTapY = event.clientY
   // 锁定点选时不响应点路/点气泡：全屏里仍可挪点位、平移和缩放，但不会误加路段
-  if (props.tapLocked) return
+  if (props.tapLocked) {
+    emitUserAct('tap')
+    return
+  }
   const at = localPoint(event.clientX, event.clientY)
   if (!at) return
   // 气泡压在道路上方，先判气泡，避免点气泡被当成点路
@@ -1531,6 +1570,7 @@ function onPointerUp(event: PointerEvent): void {
     gesture.lastTapHit = true
     if (event.pointerType !== 'mouse') guardGhostClick()
     emit('bubbleClick', bubble)
+    emitUserAct('tap')
     return
   }
   const id = hitRoad(at)
@@ -1538,7 +1578,10 @@ function onPointerUp(event: PointerEvent): void {
   if (id) {
     if (event.pointerType !== 'mouse') guardGhostClick()
     emit('roadClick', id)
+    return
   }
+  // 点在空白处：没有选中任何内容，只当作「我看地图」——让下方面板收下去
+  emitUserAct('tap')
 }
 
 function onPointerCancel(event: PointerEvent): void {
@@ -1907,6 +1950,7 @@ defineExpose({ reset })
           class="pin-bubble"
           @pointerdown.stop
           @pointerup.stop
+          @click.stop="onPinBubbleClick(pin.id)"
           :style="{
             left: `${pin.left}px`,
             top: `${pin.top}px`,

@@ -441,10 +441,11 @@ function roundRect(
 }
 
 function pdfStatusBadge(status: Application['status']): string {
-  if (status === 'APPROVED' || status === 'EXPIRED') return '已审批'
+  if (status === 'APPROVED') return '已审批'
   if (status === 'REJECTED') return '已驳回'
-  if (status === 'PENDING' || status === 'SITE_PENDING') return '待审批'
-  return '待提交'
+  if (status === 'SITE_PENDING') return '预审批'
+  if (status === 'PENDING') return '待审批'
+  return '草稿'
 }
 
 /**
@@ -460,7 +461,7 @@ function approvalBlock(
   width: number,
 ): ApprovalBlock {
   const legacyArea =
-    dept === '片区经理' && !app.areaApproval && (app.status === 'APPROVED' || app.status === 'EXPIRED')
+    dept === '片区经理' && !app.areaApproval && app.status === 'APPROVED'
       ? app.approval
       : undefined
   const record = dept === '片区经理' ? (app.areaApproval ?? legacyArea) : app.approval
@@ -478,7 +479,7 @@ function approvalBlock(
   } else if (app.status === 'SITE_PENDING') {
     waiting = '待审批'
   } else if (app.status === 'DRAFT') {
-    waiting = '待提交'
+    waiting = '草稿'
   }
   return { label: dept, lines: [waiting], meta: '', height: 34, pending: true }
 }

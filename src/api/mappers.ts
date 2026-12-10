@@ -1,5 +1,4 @@
 import type {
-  AppStatus,
   Application,
   ConflictHitView,
   FormValue,
@@ -265,9 +264,4 @@ export function toSaveRequest(form: FormValue, submit: boolean): Record<string, 
     remark: form.remark.trim(),
     submit,
   }
-}
-
-/** 后端状态枚举与前端一致的兜底断言 */
-export function asStatus(value: string): AppStatus {
-  return value as AppStatus
 }
