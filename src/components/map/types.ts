@@ -23,3 +23,13 @@ export interface MapBubble {
   lines: BubbleLine[]
   tone: RoadTone
 }
+
+/**
+ * 地图视图（缩放级别 + 平移像素），与 SiteMapView 内部的 `tf` 同构。
+ * 占道总图用它把「离开前的地图样子」存进现场、返回时还原。
+ */
+export interface MapViewState {
+  x: number
+  y: number
+  s: number
+}

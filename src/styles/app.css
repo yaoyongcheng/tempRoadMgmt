@@ -258,73 +258,6 @@ input[type='range'] {
   color: #7a5410;
 }
 
-/* 总图：源系统预览图入口与弹层里的截图 */
-.preview-link {
-  margin-left: 6px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--primary);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.map-preview {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 10px;
-  background: #e4e9ef;
-}
-
-/* 源图预览：默认整幅缩略，点开后按 2.2 倍放进可滚动容器，手机上能拖着看细节 */
-.preview-stage {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 10px;
-  background: #e4e9ef;
-  overflow: hidden;
-  font: inherit;
-  color: inherit;
-}
-
-.preview-stage.is-zoomed {
-  overflow: auto;
-  max-height: 52vh;
-  -webkit-overflow-scrolling: touch;
-  /* 放大预览是「点开」的主动行为，双击不应再放大一次（pan-x pan-y 在 iOS 上不生效） */
-  touch-action: manipulation;
-}
-
-.preview-stage.is-zoomed .map-preview {
-  width: 220%;
-  max-width: none;
-  border-radius: 0;
-}
-
-/* 快照概要：版本 / 道路 / 地块 / 点位 + 同步时刻，两边对齐排 */
-.snapshot-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  justify-content: space-between;
-  margin: 2px 0 8px;
-  font-size: 12px;
-  color: var(--muted, #6b7686);
-}
-
-.snapshot-meta span:last-child {
-  color: var(--primary-deep, #163a86);
-}
-
-/* 总图时段摘要 */
-.overview-meta b {
-  color: var(--primary-deep);
-}
-
 /* 冲突 / 严重标记在卡片右上角时不再绝对定位，避免遮挡单号 */
 .app-card .flag {
   position: static;
@@ -1929,16 +1862,18 @@ input[type='range'] {
  * 换行又会多占一行高度。这里改成 flex:1 平分容器、内边距固定，文字始终居中且不换行，
  * 320px 窄屏也不会掉行（字号在下面按屏宽微调）。
  */
-.tab-filter-row > .status-pills {
+.tab-filter-row.is-even > .status-pills {
   /* 父级 .tab-filter-row 是 flex 行，不撑开这里的话胶囊只会拿到文字宽度（右侧留一大片空白），
-     flex:1 让它吃满整行，六个按钮再等分 */
+     flex:1 让它吃满整行，六个按钮再等分。
+     只在「六个 Tab 要挤一行」的场景（占道申请页，.is-even）启用：
+     审批页只有四个 Tab，按设计稿走胶囊自身的文字内边距。 */
   flex: 1 1 auto;
   min-width: 0;
   flex-wrap: nowrap;
   gap: 6px;
 }
 
-.tab-filter-row > .status-pills > button {
+.tab-filter-row.is-even > .status-pills > button {
   flex: 1 1 0;
   min-width: 0;
   padding: 0 4px;
@@ -1948,11 +1883,11 @@ input[type='range'] {
 
 /* 320~360 的窄屏再收一点，保证三个字的「待审批/预审批/已审批/已驳回」不被切字 */
 @media (max-width: 360px) {
-  .tab-filter-row > .status-pills {
+  .tab-filter-row.is-even > .status-pills {
     gap: 4px;
   }
 
-  .tab-filter-row > .status-pills > button {
+  .tab-filter-row.is-even > .status-pills > button {
     padding: 0 2px;
     font-size: 12px;
   }
@@ -1962,4 +1897,282 @@ input[type='range'] {
 .pill.pre {
   background: #fdf1dc;
   color: #b26b00;
+}
+
+/* ===================== 占道审批（对齐 1209 设计稿） ===================== */
+
+/*
+ * 设计稿的审批页只有「搜索框 + 状态胶囊 + 卡片」三段，没有统计卡片。
+ * 待审批数量按设计稿写进 Tab 文案（待审批（N））。
+ */
+
+/* ===================== 占道总图（对齐 1209 设计稿） ===================== */
+
+/*
+ * 总图是「时段头 + 满幅地图」两段：头部固定高度，地图吃满剩下的空间，
+ * 底栏与顶栏之间的留白全部给地图（设计稿 flush 布局）。
+ */
+.overview-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.overview-head {
+  flex: none;
+  padding: 12px 12px 0;
+}
+
+/* 申请时段卡：整块可点，右侧「当前 / 选择 / 已结束」+ 箭头 */
+.overview-cycle {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 52px;
+  margin: 0 0 8px;
+  padding: 8px 72px 8px 12px;
+  border: 1px solid #c5d4ea;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(22, 58, 134, 0.06);
+  text-align: left;
+}
+
+.overview-cycle > span {
+  color: #5c6b82;
+  font-size: 12px;
+}
+
+.overview-cycle > b {
+  font-size: 14px;
+  line-height: 1.35;
+  color: #163a86;
+}
+
+.overview-cycle > em {
+  position: absolute;
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  color: #2457d6;
+}
+
+.overview-cycle::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #2457d6;
+  border-bottom: 2px solid #2457d6;
+  transform: translateY(-70%) rotate(-45deg);
+}
+
+.overview-cycle.is-now {
+  border-color: #2457d6;
+  background: #e7f0ff;
+}
+
+.overview-cycle.is-past {
+  background: #f3f5f8;
+  border-color: #e3e8ef;
+  box-shadow: none;
+}
+
+.overview-cycle.is-past > span,
+.overview-cycle.is-past > b,
+.overview-cycle.is-past > em {
+  color: #8b95a8;
+}
+
+.overview-cycle.is-past::after {
+  border-color: #8b95a8;
+}
+
+/* 地图满幅：与实时地图同一套「flex:1 + 无圆角」写法 */
+.overview-map.overview-stage {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: #e4e9ef;
+  display: flex;
+  flex-direction: column;
+}
+
+.overview-map.overview-stage .map-block {
+  flex: 1;
+  min-height: 0;
+}
+
+.overview-map.overview-stage .map-viewport {
+  flex: 1;
+  height: auto;
+  border-radius: 0;
+}
+
+/* 筛选浮层：右上角一颗胶囊 + 展开的菜单，位置与实时地图那颗按钮一致 */
+.map-filter {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.map-filter .live-pin {
+  position: static;
+}
+
+.map-filter-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
+}
+
+.map-filter-menu button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #1e2a44;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.map-filter-menu button.on {
+  background: #eef4ff;
+  color: #2457d6;
+}
+
+
+/* 时段选择弹层里的列表（设计稿 .cycle-list.overview-cycles） */
+.cycle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.cycle-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+
+.cycle-list button.on {
+  border-color: var(--primary);
+  background: #eef4ff;
+}
+
+.cycle-list button.is-past {
+  background: #f3f5f8;
+  border-color: #e3e8ef;
+}
+
+.cycle-list button.is-past b,
+.cycle-list button.is-past em {
+  color: #8b95a8;
+  font-weight: 600;
+}
+
+.cycle-list b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cycle-list em {
+  font-style: normal;
+  color: #5c6b82;
+  font-size: 12px;
+}
+
+.cycle-list.overview-cycles button {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.cycle-list.overview-cycles b {
+  flex: 1;
+  min-width: 0;
+}
+
+.cycle-list.overview-cycles em {
+  flex: none;
+  color: #2457d6;
+  font-weight: 700;
+}
+
+/* 设计稿：已结束的周期置灰，高亮只留给用户选中的那一项（「当前」只用一个小字标签标出来） */
+.cycle-list.overview-cycles button.is-now {
+  background: #fff;
+  border-color: var(--line);
+}
+
+.cycle-list.overview-cycles button.is-now b {
+  color: #163a86;
+}
+
+.cycle-list.overview-cycles button.is-now em {
+  color: #2457d6;
+  font-weight: 700;
+}
+
+.cycle-list.overview-cycles button.on {
+  background: #f5f9ff;
+}
+
+.cycle-list.overview-cycles button.is-past.on {
+  border-color: #9aabc4;
+  background: #e8edf4;
+}
+
+/* 地图内的加载提示 */
+.map-loading {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 4px 12px rgba(20, 40, 80, 0.12);
+  z-index: 4;
+}
+
+/* 详情抽屉的单据头：右侧「编辑本单」入口 + 状态角标同一行 */
+.sheet-head-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

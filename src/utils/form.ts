@@ -130,13 +130,23 @@ export function emptyLaborForm(
 }
 
 /** 详情里的车辆按路段还原成 stops；旧单据没有路段归属，返回空让表单沿用 vehicles */
+/**
+ * 单据 → 表单里的「路段 + 车辆行」。
+ *
+ * 已绑路段的车按 featureId 归到各自路段；旧单据的车辆 `segment_id` 可能是空的
+ * （后端只按 segment_id 反推 featureId），这类车**不能丢**：与详情地图、实时地图同口径，
+ * 整批挂到第一条路段。改单保存时它们会按路段重新落库，segment_id 就被补回来了。
+ */
 export function stopsFromVehicles(app: Application, segments: OccupySegment[]): OccupySegment[] {
-  const linked = app.vehicles.filter((line) => line.featureId)
-  if (!linked.length) return segments
+  if (!segments.length) return segments
+  const firstRoad = segments[0].featureId
+  const roadOf = (line: VehicleLine) => line.featureId || firstRoad
+  const vehicles = app.vehicles.filter((line) => line.type)
+  if (!vehicles.length) return segments
   return segments.map((seg) => ({
     ...seg,
-    stops: linked
-      .filter((line) => line.featureId === seg.featureId)
+    stops: vehicles
+      .filter((line) => roadOf(line) === seg.featureId)
       .map((line, index) => ({
         id: `stop-${seg.featureId}-${index}`,
         type: line.type,
@@ -286,6 +296,30 @@ export function stopIssue(form: FormValue): FormIssue | null {
         return { field: 'segment', message: '车辆占道时间不能选择已经过去的时间' }
     }
   }
+  return vehicleBindingIssue(form)
+}
+
+/**
+ * 车辆归属校验：选了路段之后，每一台车都必须能落到其中一条路段上。
+ *
+ * 为什么必须拦：后端 `occupy_vehicle.segment_id` 空着落库时，详情地图与占道总图
+ * 只能退化成灰色的「路段占道」，车型与辆数在审批环节等于丢了。
+ * 只有一条路段时归属唯一，提交前会自动补上（见 toSaveRequest），不算错误；
+ * 多条路段又不说明挂在哪儿，就没法猜，只能让用户自己选。
+ */
+export function vehicleBindingIssue(form: FormValue): FormIssue | null {
+  if (!form.segments.length) return null
+  const roads = new Set(form.segments.map((seg) => seg.featureId))
+  const stops = flatStops(form)
+  if (stops.length) {
+    // 按路段录入的车：featureId 由路段带出，只要它还挂在已选路段上就合法
+    return stops.some((line) => !line.featureId || !roads.has(line.featureId))
+      ? { field: 'segment', message: '有车辆挂在已移除的道路上，请重新选择所属道路' }
+      : null
+  }
+  const unbound = form.vehicles.filter((line) => line.type && !line.featureId)
+  if (unbound.length && form.segments.length > 1)
+    return { field: 'segment', message: '请把车辆绑定到已选的道路' }
   return null
 }
 

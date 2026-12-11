@@ -98,12 +98,12 @@ export const useMapStore = defineStore('map', () => {
   const GOLD_ROAD = '#FFF0BB'
 
   /**
-   * 三条市政路名（武威路 / 黄金园路辅路 / 黄金园路）的锚点。
+   * 外围市政路名的锚点（武威路 / 黄金园路辅路 / 黄金园路）。
    *
-   * 不沿用底图烘焙的那一份：烘焙时按旧视野把越界的点夹回画面内，武威路被挤到
-   * 左上角空白处、离开道路带。这里直接从 `context-roads` 的折线上按比例取点，
-   * 视野外扩后三条都落在各自的道路带上（北段＝武威路，整条＝黄金园路，
-   * 西侧白线＝黄金园路辅路）。
+   * 现在这层叠加整体下线了（后端 contextRoads 为空，底图里没有 context-roads
+   * 折线），所以这里取不到线、也画不出路名 —— 保留这段是为了叠加层恢复时不用重写。
+   * 原来不沿用底图烘焙的那一份：烘焙时按旧视野把越界的点夹回画面内，武威路被挤到
+   * 左上角空白处、离开道路带；这里直接从 `context-roads` 的折线上按比例取点。
    */
   const rawRoadLabels = computed<RoadLabel[]>(() => {
     const lines = contextRoadLines(output.value.base.content)
@@ -132,9 +132,8 @@ export const useMapStore = defineStore('map', () => {
   /**
    * 视野：原 viewBox 加上「黄金园路 + 辅路」的完整走向。
    *
-   * 旧视野（0 0 400 308）只裁到厂区，北段的武威路整条在画面外，路名只能被夹在
-   * 顶边上，既不贴路也压着别的注记。外扩后三条路（含名字）都进画面，厂区大小
-   * 基本不变；顶部最多多留 74 个单位，避免把桥和更远的支路一起拉进来。
+   * 外围市政路整层下线后，底图里已经没有这些折线，这里读不到就保持原视野
+   * （0 0 400 308，只框厂区）；以后叠加层恢复时自动重新外扩，顶部最多多留 74 个单位。
    */
   const rectViewBox = computed(() => {
     const raw = output.value.base.content

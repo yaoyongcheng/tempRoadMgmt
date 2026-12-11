@@ -51,7 +51,7 @@ async function logout(): Promise<void> {
     <div class="mine-page">
       <div class="mine-hero">
         <span class="mine-avatar" aria-hidden="true">
-          <AppIcon name="user" :size="30" />
+          <AppIcon name="user" :size="28" />
         </span>
         <div class="mine-id">
           <div class="mine-name">
@@ -70,28 +70,6 @@ async function logout(): Promise<void> {
         <button type="button" class="mine-row" @click="openInfo">
           <span class="mine-ico"><AppIcon name="doc" :size="18" /></span>
           <span>个人信息</span>
-          <span class="mine-chev"><AppIcon name="chevron" :size="16" /></span>
-        </button>
-
-        <button
-          v-if="auth.role === 'MANAGER'"
-          type="button"
-          class="mine-row"
-          @click="router.push('/manager/meeting')"
-        >
-          <span class="mine-ico"><AppIcon name="clock" :size="18" /></span>
-          <span>次日协调会</span>
-          <span class="mine-chev"><AppIcon name="chevron" :size="16" /></span>
-        </button>
-
-        <button
-          v-if="auth.role === 'MANAGER'"
-          type="button"
-          class="mine-row"
-          @click="router.push('/map')"
-        >
-          <span class="mine-ico"><AppIcon name="map" :size="18" /></span>
-          <span>占道总图</span>
           <span class="mine-chev"><AppIcon name="chevron" :size="16" /></span>
         </button>
       </div>

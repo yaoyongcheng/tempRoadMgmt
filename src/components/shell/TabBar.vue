@@ -17,14 +17,10 @@ interface TabItem {
 }
 
 const items = computed<TabItem[]>(() => {
-  // 片区经理只做第一级审批，不参与总图、实时地图与协调会，底栏只留审批与我的
-  if (auth.isAreaManager) {
-    return [
-      { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
-      { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
-    ]
-  }
-  if (auth.role === 'MANAGER') {
+  // 片区经理与场保部共用同一条底栏：审批 / 实时地图 / 占道总图 / 我的。
+  // 两个角色在这两页上同权查看（后端 /api/map/live、/api/map/overview 对两者都开放），
+  // 页内属于场保部的写操作由页面自身按 auth.isManager 收口。
+  if (auth.isApprover) {
     return [
       { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
       { to: '/manager/live', id: 'live', label: '实时地图', icon: 'location' },

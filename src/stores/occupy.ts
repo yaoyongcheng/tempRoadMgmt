@@ -4,6 +4,7 @@ import type { Application, DraftState, FormValue } from '@/types'
 import { mapDetail, mapSummary, toSaveRequest } from '@/api/mappers'
 import {
   approveApplication,
+  approveBatch as approveBatchApi,
   approveWithEdit,
   cancelApplication,
   confirmMeeting as confirmMeetingApi,
@@ -22,6 +23,7 @@ import {
 } from '@/api/service'
 import type { MeetingResultVO, WorkbenchSummaryVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
+import { queryKey } from '@/utils/listQuery'
 import { useAuthStore } from './auth'
 
 const DRAFT_KEY = 'hz-occupy-draft-v1'
@@ -69,6 +71,13 @@ export const useOccupyStore = defineStore('occupy', () => {
   const moreError = ref('')
   /** 首屏查询条件（如当前 tab 的 status），翻页时原样带上，保证页与页同源 */
   const listParams = ref<ListParams>({})
+  /**
+   * 列表「真正生效」的查询口径指纹（见 utils/listQuery）。
+   *
+   * 页面拿当前搜索框 / 档位的条件现算一个指纹来比对：不一致说明列表还是旧条件的
+   * 数据（防抖窗口内、重查在途），此时禁止续页，避免旧条件那一页混进新结果。
+   */
+  const listKey = ref('')
 
   const dayPromises = new Map<string, Promise<void>>()
 
@@ -95,6 +104,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     loadingMore.value = false
     moreError.value = ''
     listParams.value = {}
+    listKey.value = ''
     try {
       sessionStorage.removeItem(DRAFT_KEY)
     } catch {
@@ -107,12 +117,31 @@ export const useOccupyStore = defineStore('occupy', () => {
     () => resetForAccount(),
   )
 
-  const apps = computed<Application[]>(() => {
-    const listed = summaries.value.map((item) => details.value[item.id] ?? item)
-    // ensureDayDetails 会把不在当前列表里的单据详情也缓存进来（冲突计算需要）
-    const known = new Set(listed.map((item) => item.id))
+  /**
+   * 列表视图数据：**只**来自当前这一轮列表查询结果。
+   *
+   * 这里刻意不再把 `details` 里多出来的单据并进来。`details` 是全局详情缓存，
+   * `ensureDayDetails`（总图冲突计算）、详情页、写操作都会往里塞并不在当前列表里的单据；
+   * 一旦并进 `apps`，列表就变成「后端返回的结果 ∪ 历史看过的单据」：
+   *   - 搜索无匹配时后端返回空集，缓存里的单据仍会把列表撑满（看起来像没搜索）；
+   *   - 续页时这些缓存单据夹在中间，出现搜索词之外的单据。
+   * 需要「列表 + 缓存」全集的只有冲突计算，用下面的 `cachedApps`。
+   */
+  const apps = computed<Application[]>(() =>
+    summaries.value.map((item) => details.value[item.id] ?? item),
+  )
+
+  /**
+   * 列表 + 详情缓存的全集，仅供冲突判定使用。
+   *
+   * 冲突要跟「当天所有开放单据」比对，而被比对的单据未必在当前这一页 / 这一档里
+   * （`ensureDayDetails` 会单独把它们拉进来），所以这里必须带上缓存。
+   * 列表渲染绝不能用它——它不受搜索条件约束。
+   */
+  const cachedApps = computed<Application[]>(() => {
+    const known = new Set(apps.value.map((item) => item.id))
     const extra = Object.values(details.value).filter((item) => !known.has(item.id))
-    return [...listed, ...extra]
+    return extra.length ? [...apps.value, ...extra] : apps.value
   })
 
   watch(
@@ -158,6 +187,7 @@ export const useOccupyStore = defineStore('occupy', () => {
       const page = await listApplications({ page: 0, size: 100, ...params })
       summaries.value = page.items.map(mapSummary)
       listParams.value = params
+      listKey.value = queryKey(params)
       listPage.value = page.page ?? 0
       listSize.value = page.size || 100
       listTotal.value = page.total
@@ -177,34 +207,59 @@ export const useOccupyStore = defineStore('occupy', () => {
    * 与 `loadList` 的区别只在条数：管理端工作台、占道总图需要一次拿到较多单据
    * 做本地匹配，仍走 100 条的 `loadList`，互不影响。
    */
+  /**
+   * 列表请求序号：每次重查（切 tab / 改关键字）都 +1。
+   *
+   * 没有它会出现「已审批档里混进待审批单据」：用户滑到底触发续页的同时切了 tab，
+   * 旧档的第 N 页晚到，`loadMore` 把那一页并进了新档的列表。序号一变，
+   * 旧请求的结果直接丢弃，列表只认最后一次重查的口径。
+   */
+  let listSeq = 0
+
   async function loadListPaged(size = 10, params: ListParams = {}): Promise<void> {
+    const seq = ++listSeq
     loading.value = true
     error.value = ''
     moreError.value = ''
     try {
       const page = await listApplications({ page: 0, size, ...params })
+      if (seq !== listSeq) return
       summaries.value = page.items.map(mapSummary)
       listParams.value = params
+      listKey.value = queryKey(params)
       listPage.value = page.page ?? 0
       listSize.value = page.size || size
       listTotal.value = page.total
       hasNext.value = page.hasNext
       loaded.value = true
     } catch (err) {
+      if (seq !== listSeq) return
       error.value = errorText(err, '申请列表加载失败')
     } finally {
-      loading.value = false
+      if (seq === listSeq) loading.value = false
     }
   }
 
-  /** 滚动到底追加下一页；按 id 去重，避免翻页期间新增单据造成重复 */
-  async function loadMore(): Promise<void> {
-    if (loadingMore.value || !hasNext.value) return
+  /**
+   * 滚动到底追加下一页；按 id 去重，避免翻页期间新增单据造成重复。
+   *
+   * `activeKey` 是调用方按「当前搜索框 / 当前档位」现算的查询口径：
+   * 与列表实际生效的口径不一致，说明列表还是旧条件的数据（改了关键字但重查还没回来），
+   * 这时续页会把旧关键字的下一页并进来 —— 直接不续，等重查落地。
+   * 不传则只按 store 自己记录的口径续页（劳务端客户端过滤，天然不需要）。
+   */
+  async function loadMore(activeKey?: string): Promise<void> {
+    // loading 期间不可续页：此时 listParams / listPage 可能还是上一个 tab 的
+    if (loadingMore.value || loading.value || !hasNext.value) return
+    if (activeKey !== undefined && activeKey !== listKey.value) return
+    const seq = listSeq
     loadingMore.value = true
     moreError.value = ''
     try {
       const next = listPage.value + 1
       const page = await listApplications({ page: next, size: listSize.value, ...listParams.value })
+      // 期间切过 tab / 改过关键字：这批属于旧口径，直接丢弃
+      if (seq !== listSeq) return
       const seen = new Set(summaries.value.map((item) => item.id))
       const appended = page.items
         .map(mapSummary)
@@ -215,8 +270,11 @@ export const useOccupyStore = defineStore('occupy', () => {
       hasNext.value = page.hasNext
     } catch (err) {
       // 追加失败只影响底部提示，不清空已加载的列表
+      if (seq !== listSeq) return
       moreError.value = errorText(err, '加载更多失败')
     } finally {
+      // 在途标志必须无条件复位：被序号守卫丢弃的那一批也要解开，
+      // 否则 loadingMore 卡住 true，之后所有续页都会被第一行拦掉（列表停在 10 条）。
       loadingMore.value = false
     }
   }
@@ -325,19 +383,31 @@ export const useOccupyStore = defineStore('occupy', () => {
     await refreshAfterWrite(app)
   }
 
-  /** 管理员修改单据；pass=true 时「修改后通过」并留下调整说明 */
+  /**
+   * 管理员修改单据；pass=true 时「修改后通过」并留下调整说明。
+   * scope='MAP'（总图气泡进入）只改占道位置、申请原因、安全措施，后端按同一口径锁字段。
+   */
   async function saveManagerEdit(
     id: string,
     form: FormValue,
-    opts: { pass: boolean; adjustNote?: string },
+    opts: { pass: boolean; adjustNote?: string; scope?: 'MAP' },
   ): Promise<Application> {
     const payload = toSaveRequest(form, opts.pass)
+    if (opts.scope) payload.scope = opts.scope
     const vo = opts.pass
       ? await approveWithEdit(id, { ...payload, adjustNote: opts.adjustNote?.trim() || '' })
       : await managerEdit(id, payload)
     const app = mapDetail(vo)
     await refreshAfterWrite(app)
     return app
+  }
+
+  /** 总图一键审批：本时段待审批（含片区经理环节）一次批完，返回成功张数 */
+  async function approveBatch(date: string, startTime: string, endTime: string): Promise<number> {
+    const result = await approveBatchApi({ date, startTime, endTime, opinion: '同意' })
+    // 审批改了状态：列表与按日缓存都失效，交给页面重新拉
+    invalidateDays()
+    return result.approved
   }
 
   /** 总图上现场补录，后端直接置为已审批 */
@@ -380,6 +450,7 @@ export const useOccupyStore = defineStore('occupy', () => {
 
   return {
     apps,
+    cachedApps,
     summaries,
     details,
     draft,
@@ -395,6 +466,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     loadingMore,
     moreError,
     listParams,
+    listKey,
     setDraft,
     clearDraft,
     find,
@@ -410,6 +482,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     approve,
     reject,
     saveManagerEdit,
+    approveBatch,
     createManager,
     cancelOccupy,
     resolveKeepFirst,

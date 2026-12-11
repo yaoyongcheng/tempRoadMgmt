@@ -2,6 +2,7 @@ import type {
   Application,
   ConflictHitView,
   FormValue,
+  OccupyType,
   Purpose,
   SafetyMeasure,
   UserProfile,
@@ -191,8 +192,27 @@ function splitTime(text: string): [string, string] {
 }
 
 /** 总图接口里的占道条目（摘要在道路下）→ 卡片可用的 Application */
+/**
+ * 总图路段抽屉里的一张单据。
+ *
+ * 后端按「本单在这条路上」切出了里程段与车辆点位（vo.stops），这里还原成一条
+ * 只有单个路段的 Application，卡片就能用与申请列表、详情页同一套
+ * 「路段 + 车辆行」版式渲染（含申请单位、申请原因、申请时段、占道时间）。
+ */
 export function mapOverviewApplication(vo: OverviewApplicationVO, road: OverviewRoadVO, date: string): Application {
   const [startTime, endTime] = splitTime(vo.time)
+  // 后端给了单据自己的申请日期就用它（老单据 ApplyDate 是占道当天，按钟点反推会错一天）
+  const applyDate = vo.applyDate || date
+  const applyEndDate = vo.applyEndDate || undefined
+  const stops = (vo.stops ?? []).map((stop, index) => ({
+    id: `${vo.id}-${road.featureId}-${index}`,
+    type: (stop.type as VehicleType) || '',
+    count: Math.max(1, stop.count || 1),
+    startTime: stop.startTime || startTime,
+    endTime: stop.endTime || endTime,
+    occupyType: (stop.occupyType as OccupyType) || (vo.occupyType as OccupyType),
+    atM: typeof stop.atM === 'number' ? stop.atM : 0,
+  }))
   return {
     id: String(vo.id),
     code: vo.code,
@@ -201,14 +221,25 @@ export function mapOverviewApplication(vo: OverviewApplicationVO, road: Overview
     unitShort: '',
     contact: vo.contact,
     phone: vo.phone,
-    reason: '',
+    reason: vo.reason ?? '',
     purpose: vo.purpose as Purpose,
-    date,
+    date: applyDate,
+    applyEndDate: applyEndDate,
     startTime,
     endTime,
     defaultOccupy: vo.occupyType === 'HALF' ? 'HALF' : 'FULL',
-    segments: [],
-    vehicles: (vo.vehicles ?? []).map((type) => ({ type: type as VehicleType, count: 1 })),
+    segments: [
+      {
+        featureId: road.featureId,
+        roadName: road.name,
+        rangeMode: vo.rangeMode === 'CUSTOM' ? 'CUSTOM' : 'ALL',
+        startM: vo.startM ?? 0,
+        endM: vo.endM ?? 0,
+        occupyType: vo.occupyType === 'FULL' ? 'FULL' : 'HALF',
+        stops,
+      },
+    ],
+    vehicles: [],
     safety: [],
     remark: '',
     status: vo.status,
@@ -218,7 +249,7 @@ export function mapOverviewApplication(vo: OverviewApplicationVO, road: Overview
     history: [],
     occupyText: vo.occupyText,
     roadNamesText: road.name,
-    slotText: `${date.slice(5)} ${startTime}-${endTime}`,
+    slotText: `${applyDate.slice(5)} ${startTime}-${endTime}`,
     statusLabel: vo.statusLabel,
     conflict: Boolean(vo.conflict),
   }
@@ -235,11 +266,17 @@ export function toSaveRequest(form: FormValue, submit: boolean): Record<string, 
   }))
   // 车辆：选了路段后按路段摊平（带路段、时段、点位）；否则退回申请级车辆
   const stops = flatStops(form)
+  /*
+   * 只有一条路段时归属唯一，直接把 featureId 补上：库里 occupy_vehicle.segment_id
+   * 一旦为空，详情地图与总图只能退化画「路段占道」。多条路段缺归属的情况
+   * 由 vehicleBindingIssue 在保存前拦住，不会走到这里。
+   */
+  const onlyRoad = segments.length === 1 ? segments[0].featureId : ''
   const vehicles = (stops.length ? stops : cleanVehicles(form.vehicles)).map((line) => ({
     type: line.type,
     count: line.count,
     note: line.note || '',
-    featureId: line.featureId || '',
+    featureId: line.featureId || onlyRoad,
     startTime: line.startTime || '',
     endTime: line.endTime || '',
     occupyType: line.occupyType || '',

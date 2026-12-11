@@ -154,7 +154,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <AppShell :title="editingId ? '修改后重提' : '新建占道申请'" back="/labor">
+  <AppShell :title="editingId ? '修改后重提' : '新建占道申请'" back="/labor" back-fixed>
     <StateView
       v-if="loading || loadError || !ready"
       :loading="loading"

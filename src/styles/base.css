@@ -102,7 +102,9 @@ padding:0 8px;
 background:#fff;
 border-bottom:1px solid #eef2f7}
 .topbar.has-right{
-grid-template-columns:64px 1fr 64px}
+/* 右槽要放得下右上角按钮（导出PDF / 协调会 / 分享）：64px 装不下 72px 的按钮，
+   按钮会溢出到 padding 里、贴着屏幕边被裁。左右同宽保持标题居中 */
+grid-template-columns:80px minmax(0,1fr) 80px}
 .topbar h1{
 margin:0;
 font-size:17px;
@@ -118,6 +120,9 @@ justify-content:flex-end}
 min-height:28px;
 height:28px;
 padding:0 10px;
+max-width:100%;
+overflow:hidden;
+text-overflow:ellipsis;
 border:0;
 border-radius:14px;
 background:var(--primary);
@@ -229,6 +234,10 @@ border:0;
 border-radius:16px;
 background:#fff;
 box-shadow:0 4px 16px #2446820f}
+/* 从详情返回时给触发进入的那一单描一圈主色，1.2s 后自动撤掉 */
+.apply-card.is-returned{
+box-shadow:0 0 0 2px var(--primary), 0 6px 18px rgba(36, 70, 130, .16);
+transition:box-shadow var(--dur-base) var(--ease-out)}
 .apply-card-hd{
 display:flex;
 align-items:center;
@@ -354,15 +363,35 @@ padding:0 14px;
 background:#fff;
 border:1px solid #e6eef8;
 border-radius:20px;
-color:var(--primary)}
-.list-search input{
+color:var(--primary);
+/* 输入框的原生焦点环/框线一律裁到胶囊内：
+   全局 input 规则把它撑到 44px 高、10px 圆角，聚焦时那圈高亮会比 40px 的
+   搜索条更高、左右也更宽，露在圆角外面就显得「高亮超出了搜索框」 */
+overflow:hidden;
+-webkit-tap-highlight-color:transparent}
+.list-search:focus-within{
+border-color:#9dbdff;
+box-shadow:0 0 0 3px rgba(157,189,255,.22)}
+/* 输入框自己不再画任何框：聚焦反馈统一由外层胶囊（:focus-within）承担，
+   否则内层会出现一个比搜索条更窄、更高、圆角更小的方框 */
+.list-search input,
+.list-search input:focus,
+.list-search input:focus-visible{
 flex:1;
 min-width:0;
+height:100%;
+min-height:0;
+margin:0;
+padding:0;
 border:0;
-outline:none;
+border-radius:0;
+outline:0;
+box-shadow:none;
 background:transparent;
 font-size:14px;
-color:var(--text)}
+color:var(--text);
+appearance:none;
+-webkit-appearance:none}
 .list-search input::placeholder{
 color:#b7c0ce}
 .tab-filter-row{

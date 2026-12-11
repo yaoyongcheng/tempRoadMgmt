@@ -8,7 +8,7 @@ import { layoutBubbles, type BubbleSpec } from '@/utils/bubbleLayout'
 import { roadBandWidth } from '@/utils/roadBand'
 import { bubbleParts, type BubbleTextPart } from '@/utils/bubbleText'
 import VehicleGlyph from './VehicleGlyph.vue'
-import type { MapBubble, MapSlice } from './types'
+import type { MapBubble, MapSlice, MapViewState } from './types'
 
 const props = withDefaults(
   defineProps<{
@@ -78,6 +78,12 @@ const props = withDefaults(
      * 选段页等沿用左下角、只在缩放过之后出现（`left-bottom`）。
      */
     resetAlign?: 'left-bottom' | 'left-top'
+    /**
+     * 初始视图（缩放 + 平移）：占道总图从详情页返回时用它把地图还原到离开前的样子。
+     * 不传就是默认全景（x=0,y=0,s=1）。底图异步到位后（viewBox 变化）会再按它还原一次，
+     * 避免「先到位的空底图把视图重置掉」。
+     */
+    initialView?: MapViewState | null
   }>(),
   {
     selectedIds: () => [],
@@ -100,6 +106,7 @@ const props = withDefaults(
     showZoom: false,
     showReset: true,
     resetAlign: 'left-bottom',
+    initialView: null,
   },
 )
 
@@ -117,6 +124,12 @@ const emit = defineEmits<{
    * 页面据此把下方信息面板收下去，把高度让给地图（对齐高德地图的习惯）。
    */
   userAct: [kind: 'tap' | 'zoom' | 'pan']
+  /**
+   * 视图（缩放级别 + 中心位置）变了。
+   * 占道总图据此记住现场：从详情页返回时按这个值把地图还原。
+   * 拖动 / 惯性每帧都在改 tf，所以这里节流上报（见 scheduleViewEmit）。
+   */
+  viewChange: [view: MapViewState]
 }>()
 
 /**
@@ -607,7 +620,7 @@ function bldLabelStyle(label: { x: number; y: number }): Record<string, string> 
   }
 }
 
-/** 市政路名（武威路 / 黄金园路辅路 / 黄金园路）的字号：同样是屏幕像素，放大不发虚 */
+/** 市政路名（武威路 / 黄金园路辅路 / 黄金园路）的字号：同样是屏幕像素，放大不发虚。外围市政路整层下线后不再有实际渲染。 */
 const ROAD_FONT_PX = 9
 
 /**
@@ -986,6 +999,39 @@ function clamp(next: { x: number; y: number; s: number }): { x: number; y: numbe
 
 function apply(next: { x: number; y: number; s: number }): void {
   Object.assign(tf, clamp(next))
+  scheduleViewEmit()
+}
+
+/* ------------------------- 视图上报（供页面记现场） ------------------------- */
+
+/**
+ * 拖动、惯性、滚轮缩放都会连续改 tf：每帧都 emit 会让父页面的响应式与
+ * sessionStorage 写入变成无谓的抖动，这里节流到 120ms 上报一次。
+ * 真正的精确值在页面卸载前用 getView() 一次性取（见 defineExpose）。
+ */
+let viewEmittedAt = 0
+let viewTimer = 0
+
+function emitView(): void {
+  viewEmittedAt = performance.now()
+  emit('viewChange', { x: tf.x, y: tf.y, s: tf.s })
+}
+
+function scheduleViewEmit(): void {
+  if (performance.now() - viewEmittedAt >= 120) {
+    emitView()
+    return
+  }
+  if (viewTimer) return
+  viewTimer = window.setTimeout(() => {
+    viewTimer = 0
+    emitView()
+  }, 120)
+}
+
+/** 当前视图（页面在卸载前取一次，保证拿到的是最后一次手势后的精确位置） */
+function getView(): MapViewState {
+  return { x: tf.x, y: tf.y, s: tf.s }
 }
 
 /* ------------------------- 地图 / 页面滚动交接 ------------------------- */
@@ -1109,6 +1155,28 @@ function reset(): void {
   dragging.value = false
   Object.assign(tf, { x: 0, y: 0, s: 1 })
   emitUserAct('zoom')
+  scheduleViewEmit()
+}
+
+/**
+ * 把视图恢复到 initialView（没有就回到全景）。
+ *
+ * 两个时机都要走这里：
+ *   1. 组件挂载、容器量好尺寸之后 —— 占道总图从详情页返回时靠它还原；
+ *   2. 底图异步到位（map.viewBox 变化）之后 —— 原来的实现直接 reset()，
+ *      会把刚还原的缩放与中心位置又打回全景。
+ */
+function restoreView(): void {
+  const init = props.initialView
+  if (init && Number.isFinite(init.s) && init.s > MIN_SCALE + 0.0005) {
+    stopInertia()
+    stopPageInertia()
+    pointers.clear()
+    dragging.value = false
+    Object.assign(tf, clamp({ x: init.x, y: init.y, s: init.s }))
+    return
+  }
+  reset()
 }
 
 /* 惯性：松手后按摩擦衰减继续平移，碰到边界立即停 */
@@ -1623,6 +1691,8 @@ onMounted(() => {
     if (zoomed.value) apply({ ...tf })
   }
   syncViewport()
+  // 挂载即还原：从详情页返回总图时，缩放级别与中心位置跟离开前一模一样
+  restoreView()
   resizeObserver = new ResizeObserver(() => syncViewport?.())
   resizeObserver.observe(host)
   /*
@@ -1650,12 +1720,20 @@ onMounted(() => {
   }
 })
 
+/*
+ * 底图换了（换了路网快照 / 首次异步到位）要重新对位：有 initialView 就还原到它，
+ * 没有就回全景。这里不能用 reset()，否则从详情页返回后底图一到就又把视图打回原样。
+ */
 watch(
   () => map.viewBox,
-  () => reset(),
+  () => restoreView(),
 )
 
 onBeforeUnmount(() => {
+  if (viewTimer) {
+    clearTimeout(viewTimer)
+    viewTimer = 0
+  }
   resizeObserver?.disconnect()
   resizeObserver = null
   const host = viewport.value
@@ -1686,8 +1764,11 @@ onBeforeUnmount(() => {
   pointers.clear()
 })
 
-/** 供外部（如选段页顶部「复位」按钮）把地图恢复到初始视图 */
-defineExpose({ reset })
+/**
+ * 供外部（如选段页顶部「复位」按钮）把地图恢复到初始视图；
+ * getView 供页面在卸载前取当前视图（占道总图记现场用）。
+ */
+defineExpose({ reset, getView })
 </script>
 
 <template>
@@ -1714,7 +1795,8 @@ defineExpose({ reset })
 
       <!--
         市政路名：底图里那三条（武威路 / 黄金园路辅路 / 黄金园路）用屏幕坐标重绘，
-        字号固定、沿路旋转，缩放不糊；底图烘焙的同名标注由 `.is-labeled` 藏掉防重影。
+        字号固定、沿路旋转，缩放不糊。外围市政路整层下线后底图没有这些折线，
+        ctxRoadLabels 为空，这一层整块不渲染。
       -->
       <div v-if="ctxRoadLabels.length" class="road-label-layer">
         <span

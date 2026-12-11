@@ -3,33 +3,38 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { REJECT_PRESETS } from '@/types'
 import type { AppStatus } from '@/types'
-import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
-import { approvalVerdict } from '@/utils/approval'
-import { occupyText, segmentText, vehiclesText } from '@/utils/format'
-import { roadColorsFor } from '@/utils/occupyView'
-import { applyPeriodText, formatIsoCn, occupySpanText } from '@/utils/time'
+import { useApplyPdfExport } from '@/composables/useApplyPdfExport'
 import AppShell from '@/components/shell/AppShell.vue'
-import SiteMapView from '@/components/map/SiteMapView.vue'
+import ApplyDetailSheet from '@/components/detail/ApplyDetailSheet.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
-import StatusPill from '@/components/ui/StatusPill.vue'
 import StateView from '@/components/ui/StateView.vue'
 
+/**
+ * 审批详情（片区经理 / 场保部）
+ *
+ * 与劳务端的「申请详情」是同一个页面：同样的地图抽屉、同样的占道信息汇总 / 申请内容 /
+ * 审批记录。管理端只多两样东西 ——
+ *   1. 底部操作条：驳回 / 通过（场保部通过即终审），另加「修改后通过」；
+ *   2. 抽屉里的「编辑本单」入口（只对管理人员有意义）。
+ * 主体统一由 components/detail/ApplyDetailSheet.vue 渲染，避免两端各维护一套版面。
+ *
+ * 注意：详情页不再展示冲突信息（原「本单与 N 项申请重叠 / 查看冲突对比」已下线）。
+ * 冲突数据仍由后端返回、仍用于审批列表的冲突标记与次日协调会，只是这里不画。
+ */
 const route = useRoute()
 const router = useRouter()
-const map = useMapStore()
+const meta = useMetaStore()
 const occupy = useOccupyStore()
 const ui = useUiStore()
 const auth = useAuthStore()
 
 const id = computed(() => String(route.params.id || ''))
-const meta = useMetaStore()
 const app = computed(() => occupy.find(id.value))
-const showConflict = ref(true)
 const rejecting = ref(false)
 const opinion = ref('')
 const loading = ref(true)
@@ -37,9 +42,9 @@ const loadError = ref('')
 const busy = ref(false)
 const preset = computed(() => meta.data.rejectPresets ?? REJECT_PRESETS)
 
-const hits = computed(() => app.value?.conflicts ?? [])
-const conflictIds = computed(() => [...new Set(hits.value.map((hit) => hit.featureId))])
+/** 当前账号要处理的那一级：片区经理审「待审批」，场保部审「预审批」 */
 const myStage = computed<AppStatus>(() => (auth.isAreaManager ? 'PENDING' : 'SITE_PENDING'))
+const nodeName = computed(() => (auth.isAreaManager ? '片区经理' : '场保部'))
 const canAct = computed(() => app.value?.actions?.canApprove ?? app.value?.status === myStage.value)
 const canEdit = computed(
   () =>
@@ -57,20 +62,15 @@ async function load(): Promise<void> {
   if (!loaded) loadError.value = occupy.error || '没有这张单据'
 }
 
+/**
+ * 导出 PDF：与劳务端申请详情同一份实现（composables/useApplyPdfExport）。
+ * 导出内容是单据本身，与角色无关；管理端同样是右上角同一个按钮、同样的文案与提示。
+ */
+const { exporting, onExport } = useApplyPdfExport(app)
+
 onMounted(() => {
   void load()
 })
-
-// 路段色块与导出 PDF 同色：按 segments 顺序取 ROAD_PALETTE，一条路段一种颜色
-const roadColors = computed(() => roadColorsFor(app.value?.segments ?? []))
-const slices = computed(() =>
-  (app.value?.segments ?? []).map((seg) => ({
-    featureId: seg.featureId,
-    startM: seg.startM,
-    endM: seg.endM,
-    color: roadColors.value[seg.featureId] || '#0F3D91',
-  })),
-)
 
 async function pass(): Promise<void> {
   if (!app.value || busy.value) return
@@ -115,10 +115,17 @@ async function confirmReject(): Promise<void> {
     />
   </AppShell>
 
-  <AppShell v-else title="审批详情" back="/manager">
-    <div class="between">
-      <b class="code">{{ app.code }}</b>
-      <span>
+  <AppShell v-else title="审批详情" back="/manager" flush bare>
+    <!-- 右上角：导出 PDF（与申请详情同一个按钮、同一套样式与交互） -->
+    <template #right>
+      <button type="button" class="topbar-btn" :disabled="exporting" @click="onExport">
+        {{ exporting ? '导出中' : '导出PDF' }}
+      </button>
+    </template>
+
+    <ApplyDetailSheet :app="app" :has-action="canAct">
+      <!-- 单据头右侧：编辑入口（管理端专属），与状态角标同一行 -->
+      <template #head-action>
         <button
           v-if="canEdit"
           type="button"
@@ -127,125 +134,21 @@ async function confirmReject(): Promise<void> {
         >
           编辑本单
         </button>
-        <StatusPill :status="app.status" />
-      </span>
-    </div>
-    <span v-if="app.source === 'MANAGER'" class="tag">管理员录入</span>
+      </template>
 
-    <div v-if="hits.length" class="banner purple">
-      <b>本单与以下 {{ hits.length }} 项申请在同一道路同一时段重叠</b>
-      <button
-        v-for="hit in hits"
-        :key="`${hit.otherId}-${hit.featureId}`"
-        type="button"
-        class="linkish"
-        @click="router.push(`/manager/app/${hit.otherId}`)"
-      >
-        {{ hit.otherUnit }} · {{ hit.otherTime }} · {{ hit.otherType }} · {{ hit.otherPurpose }}
-      </button>
-      <button
-        v-if="conflictIds.length"
-        type="button"
-        class="btn ghost block"
-        @click="
-          router.push(`/manager/conflict/${conflictIds[0]}?date=${app.date}`)
-        "
-      >
-        查看冲突对比
-      </button>
-    </div>
-
-    <div class="chips">
-      <button
-        type="button"
-        :class="!showConflict ? 'chip on' : 'chip'"
-        @click="showConflict = false"
-      >
-        只看本单
-      </button>
-      <button
-        type="button"
-        :class="showConflict ? 'chip on' : 'chip'"
-        @click="showConflict = true"
-      >
-        叠加冲突单
-      </button>
-    </div>
-
-    <div class="overview-map">
-      <SiteMapView
-        :primary-ids="app.segments.map((seg) => seg.featureId)"
-        :dashed-ids="conflictIds"
-        :show-dashed="showConflict"
-        show-legend
-        :slices="slices"
-      />
-    </div>
-
-    <section class="block">
-      <h3>申请内容</h3>
-      <div class="kv"><span>申请单位</span><b>{{ app.applicantUnit }}</b></div>
-      <div class="kv"><span>联系人</span><b>{{ app.contact }} {{ app.phone }}</b></div>
-      <div class="kv"><span>作业内容</span><b>{{ app.reason || '未填' }}</b></div>
-      <div class="kv"><span>用途</span><b>{{ app.purpose }}</b></div>
-      <div class="kv"><span>占道类型</span><b>{{ occupyText(app.defaultOccupy) }}</b></div>
-      <div class="kv">
-        <span>申请时段</span>
-        <b>{{ applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime }) }}</b>
-      </div>
-      <div class="kv">
-        <span>占道时间</span>
-        <b>{{
-          occupySpanText({
-            date: app.date,
-            endDate: app.applyEndDate,
-            startTime: app.startTime,
-            endTime: app.endTime,
-          })
-        }}</b>
-      </div>
-      <div class="kv">
-        <span>占道位置</span>
-        <b>
-          {{
-            app.segments
-              .map((seg) => `${segmentText(seg, map.features)}（${occupyText(seg.occupyType)}）`)
-              .join('；') || '未选路段'
-          }}
-        </b>
-      </div>
-      <div class="kv"><span>车辆设备</span><b>{{ vehiclesText(app.vehicles) }}</b></div>
-      <div class="kv"><span>安全措施</span><b>{{ app.safety.join('、') || '未填' }}</b></div>
-      <div class="kv"><span>备注</span><b>{{ app.remark || '无' }}</b></div>
-    </section>
-
-    <section class="block">
-      <h3>审批结果</h3>
-      <!-- 两级审批各占一个节点：片区经理先，场保部后 -->
-      <div class="approval-node">
-        <b>片区经理</b>
-        <template v-if="app.areaApproval">
-          <p>【{{ approvalVerdict(app.areaApproval.action) }}】{{ app.areaApproval.opinion }}</p>
-          <span>{{ app.areaApproval.approver }} {{ formatIsoCn(app.areaApproval.time) }}</span>
-        </template>
-        <p v-else>待审批</p>
-      </div>
-      <div class="approval-node">
-        <b>场保部</b>
-        <template v-if="app.approval">
-          <p>【{{ approvalVerdict(app.approval.action) }}】{{ app.approval.opinion }}</p>
-          <span>{{ app.approval.approver }} {{ formatIsoCn(app.approval.time) }}</span>
-          <span v-if="app.approval.adjustNote">调整说明：{{ app.approval.adjustNote }}</span>
-        </template>
-        <p v-else>{{ app.areaApproval ? '待审批' : '待片区经理审批' }}</p>
-      </div>
-    </section>
+      <!-- 冲突提示已按需求下线：详情页不再展示「与哪些申请重叠」与「查看冲突对比」入口。
+           冲突数据本身照旧由后端随单据返回，审批列表里的冲突标记与协调会入口不受影响。 -->
+    </ApplyDetailSheet>
 
     <template v-if="canAct" #action>
       <div class="action-col">
         <div class="action-row">
-          <button type="button" class="btn ghost danger" @click="rejecting = true" :disabled="busy">驳回</button>
-          <button type="button" class="btn primary" :disabled="busy" @click="pass">通过</button>
+          <button type="button" class="btn ghost danger" :disabled="busy" @click="rejecting = true">
+            驳回
+          </button>
+          <button type="button" class="btn primary" :disabled="busy" @click="pass">
+            {{ nodeName }}通过
+          </button>
         </div>
         <button
           v-if="auth.isManager"

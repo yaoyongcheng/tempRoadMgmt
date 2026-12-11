@@ -13,6 +13,7 @@ import StatusPill from './StatusPill.vue'
  *   四行「占道道路 / 申请时段 / 占道时间 / 申请单位 / 申请时间」紧凑展示。
  * - `detailed`（劳务端「占道申请」列表）：按设计稿改成
  *   「原因 / 申请时段 / 占道时间 + 路段分组车辆行」，与详情页汇总同一套渲染。
+ *   占道审批列表也用这套布局，额外打开 `unit` 在原因之上补「申请单位」。
  */
 const props = withDefaults(
   defineProps<{
@@ -20,8 +21,10 @@ const props = withDefaults(
     features: MapFeature[]
     conflict?: boolean
     detailed?: boolean
+    /** 详细布局下补一行「申请单位」（占道审批用） */
+    unit?: boolean
   }>(),
-  { conflict: false, detailed: false },
+  { conflict: false, detailed: false, unit: false },
 )
 
 const occupy = computed(() => {
@@ -59,7 +62,7 @@ const applyTime = computed(() => {
     <StatusPill :status="app.status" />
   </div>
 
-  <OccupySummary v-if="detailed" :app="app" :features="features" />
+  <OccupySummary v-if="detailed" :app="app" :features="features" :unit="unit" />
 
   <template v-else>
     <p class="apply-row">

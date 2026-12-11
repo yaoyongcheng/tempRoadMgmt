@@ -193,10 +193,29 @@ export interface OverviewApplicationVO {
   contact: string
   phone: string
   purpose: string
+  reason?: string
   occupyType: string
   occupyText: string
   time: string
   vehicles: string[]
+  /**
+   * 单据自己的申请时段：周期起点与结束日。
+   * 由服务端直接给，前端不再按「钟点是否 ≥18:00」反推日期（老单据会被算错一天）。
+   */
+  applyDate?: string
+  applyEndDate?: string | null
+  /** 这条路上的里程段与该路段上的车辆点位（抽屉卡片按「路段 + 车辆行」渲染） */
+  rangeMode?: string
+  startM?: number
+  endM?: number
+  stops?: {
+    type: string
+    count: number
+    atM?: number
+    startTime: string
+    endTime: string
+    occupyType: OccupyType
+  }[]
   status: AppStatus
   statusLabel: string
   conflict?: boolean
@@ -218,7 +237,18 @@ export interface OverviewVO {
   endTime: string
   periodLabel: string
   periodText: string
-  summary: { total: number; full: number; half: number; conflict: number }
+  /**
+   * total/full/half/conflict 只统计图上画出来的路段（预审批 + 已审批）；
+   * pending / sitePending 是没上图的两段待审批张数，只给「一键审批」提示用。
+   */
+  summary: {
+    total: number
+    full: number
+    half: number
+    conflict: number
+    pending?: number
+    sitePending?: number
+  }
   roads: OverviewRoadVO[]
 }
 

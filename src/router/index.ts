@@ -80,7 +80,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manager',
     name: 'manager-workbench',
     component: () => import('@/views/manager/WorkbenchView.vue'),
-    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'work', title: '审批工作台', depth: 1 },
+    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'work', title: '占道审批', depth: 1 },
   },
   {
     path: '/manager/app/:id',
@@ -110,17 +110,19 @@ const routes: RouteRecordRaw[] = [
   },
   {
     // 管理端实时地图：与劳务端同一页面、同一数据口径，只是入口在审批底栏。
-    // 片区经理不参与（与占道总图一致的既有产品口径）。
+    // 片区经理与场保部看到的是同一页、同一口径（GET /api/map/live 对两个角色都开放）。
     path: '/manager/live',
     name: 'manager-live',
     component: () => import('@/views/LiveMapView.vue'),
-    meta: { role: 'MANAGER', tab: 'live', title: '实时地图', depth: 1 },
+    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'live', title: '实时地图', depth: 1 },
   },
   {
     path: '/map',
     name: 'overview',
     component: () => import('@/views/manager/OverviewView.vue'),
-    meta: { role: 'MANAGER', tab: 'map', title: '占道总图', depth: 1 },
+    // 占道总图同理：片区经理与场保部同权查看，页内写操作（录入/修改/取消/同步）
+    // 仍只对场保部开放（后端接口本身也是 RoleManager），页面里按 auth.isManager 收口。
+    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'map', title: '占道总图', depth: 1 },
   },
 
   // ---------------- 公共 ----------------

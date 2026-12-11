@@ -173,6 +173,19 @@ export function managerEdit(id: string, payload: Record<string, unknown>): Promi
   })
 }
 
+/**
+ * 一键审批（占道总图，仅场保部）：按日期 + 时段把待审批单据一次批完。
+ * 返回批成功的张数与逐张失败原因。
+ */
+export function approveBatch(payload: {
+  date: string
+  startTime: string
+  endTime: string
+  opinion?: string
+}): Promise<{ approved: number; failed: { id: number; code: string; message: string }[] }> {
+  return request('/applications/approve-batch', { method: 'POST', body: payload })
+}
+
 export function managerCreate(payload: Record<string, unknown>): Promise<ApplicationDetailVO> {
   return request<ApplicationDetailVO>('/applications/manager-create', { method: 'POST', body: payload })
 }

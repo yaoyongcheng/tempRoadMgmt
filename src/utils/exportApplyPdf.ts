@@ -4,7 +4,7 @@ import { occupyWidthText } from './format'
 import { pointAlong } from './geometry'
 import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import { bubbleParts } from './bubbleText'
-import { roadColorsFor, stopTimeText, stopTitle, viewSegments } from './occupyView'
+import { bubbleHeadline, roadColorsFor, stopTimeText, stopTitle, viewSegments } from './occupyView'
 import { buildAppPoints } from './points'
 import { roadBandWidth } from './roadBand'
 import { applyPeriodText, occupySpanText } from './time'
@@ -38,23 +38,38 @@ export interface PdfMapSource {
   roadLabels: { name: string; x: number; y: number; angle: number }[]
 }
 
+export interface PdfExportOptions {
+  /**
+   * 表单与地图气泡里是否出现「申请单位」。
+   *
+   * 劳务分包（LABOR）只能看自己提交的单，单位就是自己，表格首行与气泡都不再重复；
+   * 管理端（片区经理 / 场保部）要看是谁报的，保持展示。默认 true，行为与改动前一致。
+   */
+  showUnit?: boolean
+}
+
 export interface PdfExportResult {
   result: 'shared' | 'saved' | 'cancelled'
   /** 生成的文件名，便于提示用户去哪里找 */
   filename: string
 }
 
-export async function exportApplyPdf(app: Application, source: PdfMapSource): Promise<PdfExportResult> {
+export async function exportApplyPdf(
+  app: Application,
+  source: PdfMapSource,
+  options: PdfExportOptions = {},
+): Promise<PdfExportResult> {
+  const showUnit = options.showUnit !== false
   // 先算出表单各行的排版结果：地图单元格的高度决定贴图的宽高比，
   // 贴图按这个比例裁viewBox，才能正好铺满单元格而不留大片空白
   const metrics = measureForm(app, source.features)
-  const art = buildMapSvg(app, source, metrics.mapAspect)
+  const art = buildMapSvg(app, source, metrics.mapAspect, showUnit)
   const image = await loadSvg(art.svg).catch(() => null)
-  const canvas = paintForm(app, image, art, metrics)
+  const canvas = paintForm(app, image, art, metrics, showUnit)
   const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.86))
   const blob = jpegToPdf(jpeg, canvas.width, canvas.height)
   const filename = `${app.code}-临时占道申请表.pdf`
-  const result = await deliver(blob, filename, `${app.code} 临时占道申请表`)
+  const result = await deliverPdf(blob, filename, `${app.code} 临时占道申请表`)
   return { result, filename }
 }
 
@@ -121,6 +136,7 @@ function paintForm(
   mapImage: HTMLImageElement | null,
   art: MapArt,
   m: FormMetrics,
+  showUnit: boolean,
 ): HTMLCanvasElement {
   const innerW = PAGE_W - MARGIN * 2
   const halfW = (innerW - LABEL_W * 2) / 2
@@ -164,11 +180,17 @@ function paintForm(
 
   let y = MARGIN + 48
   const x = MARGIN
-  y = pairRow(ctx, x, y, halfW, [
-    ['申请单位', app.applicantUnit || '未填'],
-    ['联系人', app.contact || '未填'],
-  ])
-  y = occupyTypeRow(ctx, x, y, innerW, halfW, occupyKinds(app), app.phone || '未填')
+  // 劳务端不出现「申请单位」，首行改放联系人 + 联系电话；「占道类型」整行铺开
+  y = showUnit
+    ? pairRow(ctx, x, y, halfW, [
+        ['申请单位', app.applicantUnit || '未填'],
+        ['联系人', app.contact || '未填'],
+      ])
+    : pairRow(ctx, x, y, halfW, [
+        ['联系人', app.contact || '未填'],
+        ['联系电话', app.phone || '未填'],
+      ])
+  y = occupyTypeRow(ctx, x, y, innerW, halfW, occupyKinds(app), app.phone || '未填', showUnit)
   y = textRow(ctx, x, y, innerW, '申请原因', reasonLines, reasonH)
   y = textRow(ctx, x, y, innerW, '申请时段', [applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime })], 34)
   y = textRow(
@@ -221,14 +243,18 @@ function occupyTypeRow(
   halfW: number,
   kinds: Set<OccupyType>,
   phone: string,
+  /** false = 首行已经放过联系电话，这里让「占道类型」占满整行，不再重复电话 */
+  withPhone = true,
 ): number {
   const h = 34
+  const kindsW = withPhone ? halfW : innerW - LABEL_W
   labelCell(ctx, x, y, LABEL_W, h, '占道类型')
-  strokeCell(ctx, x + LABEL_W, y, halfW, h)
+  strokeCell(ctx, x + LABEL_W, y, kindsW, h)
   drawChecks(ctx, x + LABEL_W + 8, y + h / 2, [
     { label: '全幅', on: kinds.has('FULL') },
     { label: '半幅', on: kinds.has('HALF') },
   ])
+  if (!withPhone) return y + h
   labelCell(ctx, x + LABEL_W + halfW, y, LABEL_W, h, '联系电话')
   valueCell(ctx, x + LABEL_W * 2 + halfW, y, innerW - LABEL_W * 2 - halfW, h, phone)
   return y + h
@@ -677,7 +703,7 @@ interface MapArt {
   obstacles: BubbleRect[]
 }
 
-function buildMapSvg(app: Application, source: PdfMapSource, aspect: number): MapArt {
+function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, showUnit: boolean): MapArt {
   const inner = source.baseContent.replace(/^[\s\S]*?<svg[^>]*>/i, '').replace(/<\/svg>\s*$/i, '')
   const roads = source.features.filter(
     (feature): feature is MapFeature & { geometry: { kind: 'polyline'; points: [number, number][]; lengthM: number } } =>
@@ -710,9 +736,18 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number): Ma
       x: cx,
       y: cy,
       color: point.color,
-      title: point.vehicle
-        ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
-        : '路段占道',
+      // 标题首段固定是「申请单位」，与页面上的气泡（详情 / 总图 / 实时地图）同一口径；
+      // 劳务端的导出不带单位（只看自己提交的单），只留「车型 · N 辆 · 幅别」
+      title: showUnit
+        ? bubbleHeadline(
+            app.applicantUnit,
+            point.vehicle
+              ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
+              : '路段占道',
+          )
+        : point.vehicle
+          ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
+          : '路段占道',
       detail: point.range,
     })
     dotSvg.push(
@@ -1019,7 +1054,7 @@ export function jpegToPdf(jpeg: Uint8Array, pxW: number, pxH: number): Blob {
   return new Blob([bytes], { type: 'application/pdf' })
 }
 
-async function deliver(blob: Blob, filename: string, title: string): Promise<'shared' | 'saved' | 'cancelled'> {
+export async function deliverPdf(blob: Blob, filename: string, title: string): Promise<'shared' | 'saved' | 'cancelled'> {
   const file = new File([blob], filename, { type: 'application/pdf' })
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean }
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)

@@ -123,7 +123,18 @@ export function cardSearchText(app: Application, features: MapFeature[] = []): s
     seg.name,
     ...seg.stops.map((stop) => `${stopTitle(stop)} ${stopTimeText(app, stop)}`),
   ])
-  return [app.code, app.reason, period, span, app.roadNamesText, ...occupyInfo].join(' ')
+  // 搜索索引与卡片上看得见的字段对齐：申请单位也印在卡片上，搜它就应该能搜到
+  return [app.code, app.reason, app.applicantUnit, period, span, app.roadNamesText, ...occupyInfo].join(' ')
+}
+
+/**
+ * 气泡第一行：申请单位放在所有信息的最前面，其余文案与顺序原样保留。
+ *
+ * 单位为空（老数据 / 兜底点位）时退回原串，绝不留下开头多余的「· 」。
+ */
+export function bubbleHeadline(unit: string | null | undefined, body: string): string {
+  const name = (unit ?? '').trim()
+  return name ? `${name} · ${body}` : body
 }
 
 /**
@@ -131,18 +142,27 @@ export function cardSearchText(app: Application, features: MapFeature[] = []): s
  *
  * 点位本身仍由 buildAppPoints 产出（含状态、地址、序号），这里只补气泡文案，
  * 因此气泡与角标序号天然一一对应。
+ *
+ * 标题首段固定是「申请单位」：片区经理与场保在总图 / 审批详情看到的第一条信息
+ * 就是这单是谁报的，后面仍是「汽车吊 · 1 辆 · 半幅」，两行排版不受影响。
  */
-export function pointBubbles(points: AppPoint[]): { id: string; color: string; title: string; subtitle: string }[] {
+export function pointBubbles(
+  points: AppPoint[],
+  unit = '',
+): { id: string; color: string; title: string; subtitle: string }[] {
   return points.map((point) => ({
     id: point.id,
     color: point.color,
-    title: point.vehicle
-      ? stopTitle({
-          type: point.vehicle.type,
-          count: point.vehicle.count,
-          occupyType: point.vehicle.occupyType,
-        })
-      : '路段占道',
+    title: bubbleHeadline(
+      unit,
+      point.vehicle
+        ? stopTitle({
+            type: point.vehicle.type,
+            count: point.vehicle.count,
+            occupyType: point.vehicle.occupyType,
+          })
+        : '路段占道',
+    ),
     subtitle: point.range,
   }))
 }

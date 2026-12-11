@@ -105,9 +105,9 @@ watch(pointCount, (count) => {
 
 const emptyHint = computed(() => {
   if (loading.value) return ''
-  if (loadError.value) return loadError.value
-  if (!view.value.roadCount) return '此刻没有已终审的占道，地图显示绿道本色'
-  return ''
+  // 没有占道时不再往地图中间贴提示：顶栏「此刻没有占道」已经说清楚了，
+  // 地图保持绿道本色即可，这里只留给加载失败用。
+  return loadError.value
 })
 </script>
 

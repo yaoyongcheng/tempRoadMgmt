@@ -26,7 +26,8 @@ const FALLBACK: MetaData = {
   maxSubmitSegments: 1,
   minSegmentMeters: 10,
   maxPhotos: 3,
-  conflictOverlapMinutes: 30,
+  // 0 = 同路段占道时间只要重叠（>0 分钟）就算冲突；后端 OCCUPY_CONFLICT_OVERLAP_MINUTES 同口径
+  conflictOverlapMinutes: 0,
   deadline: '15:30',
 }
 

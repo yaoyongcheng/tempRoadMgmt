@@ -11,6 +11,9 @@ import { applyPeriodText, occupySpanText } from '@/utils/time'
  * 列表卡片（带申请原因/时段）、详情页与选段页（roadsOnly，只要路段与车辆）
  * 三处共用：一条路段一个分组，路段名用路段色，下面每台车一行
  * 「车型 · 半幅/全幅 · N 辆 · 起止时间」。
+ *
+ * `unit` 只在占道审批列表用：审批要看清「谁申请的」，所以把申请单位放在
+ * 申请原因之上（与详情页「申请单位 / 联系人 / 申请原因」的阅读顺序一致）。
  */
 const props = withDefaults(
   defineProps<{
@@ -18,8 +21,10 @@ const props = withDefaults(
     features?: MapFeature[]
     /** 只要路段与车辆行，不重复申请原因/申请时段/占道时间 */
     roadsOnly?: boolean
+    /** 在申请原因之上补一行「申请单位」 */
+    unit?: boolean
   }>(),
-  { features: () => [], roadsOnly: false },
+  { features: () => [], roadsOnly: false, unit: false },
 )
 
 const colors = computed(() => roadColorsFor(props.app.segments))
@@ -47,6 +52,10 @@ const occupyTimeText = computed(() =>
 <template>
   <div class="occupy-summary">
     <template v-if="!roadsOnly">
+      <p v-if="unit" class="apply-row">
+        <span>申请单位：</span>
+        <b>{{ app.applicantUnit || '—' }}</b>
+      </p>
       <p class="apply-row">
         <span>申请原因：</span>
         <b>{{ app.reason?.trim() || '—' }}</b>

@@ -7,8 +7,11 @@ import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
 import { detectFormConflicts } from '@/utils/conflict'
 import { ApiError } from '@/api/http'
-import { formFromApp, step1Issue, step2Issue } from '@/utils/form'
+import { formFromApp, step1Issue, step2Issue, vehicleBindingIssue } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
+import { applyPeriodText, occupySpanText } from '@/utils/time'
+import { useMetaStore } from '@/stores/meta'
+import type { SafetyMeasure } from '@/types'
 import AppShell from '@/components/shell/AppShell.vue'
 import OccupyForm from '@/components/form/OccupyForm.vue'
 import SegmentPicker from '@/components/form/SegmentPicker.vue'
@@ -20,21 +23,50 @@ const router = useRouter()
 const map = useMapStore()
 const occupy = useOccupyStore()
 const ui = useUiStore()
+const meta = useMetaStore()
 
 const id = computed(() => String(route.params.id || ''))
 const app = computed(() => occupy.find(id.value))
 const intent = computed(() => route.query.intent === 'pass')
 const focus = computed(() => String(route.query.focus || ''))
+/**
+ * scope=map：从占道总图气泡里的「修改占道」进来。
+ * 这条入口只允许改占道位置、申请原因、安全措施——审批结论看的是单位与时段，
+ * 在总图上顺手改掉会让审批依据和结论对不上；后端 lockMapScopedFields 同口径锁字段。
+ */
+const mapScope = computed(() => String(route.query.scope || '') === 'map')
 
 const form = ref<FormValue | null>(null)
+
+const periodText = computed(() =>
+  form.value
+    ? applyPeriodText({
+        date: form.value.date,
+        endDate: form.value.endDate,
+        startTime: form.value.startTime,
+      })
+    : '',
+)
+const occupyTimeText = computed(() =>
+  form.value
+    ? occupySpanText({
+        date: form.value.date,
+        endDate: form.value.endDate,
+        startTime: form.value.startTime,
+        endTime: form.value.endTime,
+      })
+    : '',
+)
+
 const note = ref('')
 const ask = ref<boolean | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const busy = ref(false)
 
+// 冲突要跟「当天所有开放单据」比，包含 ensureDayDetails 拉进详情缓存、但不在当前列表里的单
 const conflicts = computed(() =>
-  form.value ? detectFormConflicts(form.value, occupy.apps, id.value) : [],
+  form.value ? detectFormConflicts(form.value, occupy.cachedApps, id.value) : [],
 )
 
 onMounted(async () => {
@@ -57,11 +89,13 @@ onMounted(async () => {
   document.getElementById(target)?.scrollIntoView({ block: 'start' })
 })
 
-async function save(pass: boolean, force = false): Promise<void> {
+async function save(asked: boolean, force = false): Promise<void> {
   const item = app.value
   const value = form.value
   if (!item || !value || busy.value) return
-  const issue = step1Issue(value) || step2Issue(value, map.features)
+  // 总图入口不改状态：即使调用方传了 pass 也不放行
+  const pass = mapScope.value ? false : asked
+  const issue = step1Issue(value) || step2Issue(value, map.features) || vehicleBindingIssue(value)
   if (issue) {
     ui.toast(issue.message)
     focusField(issue.field)
@@ -78,8 +112,18 @@ async function save(pass: boolean, force = false): Promise<void> {
   }
   busy.value = true
   try {
-    await occupy.saveManagerEdit(item.id, value, { pass, adjustNote: note.value })
-    ui.toast(pass ? '已修改并通过，分包端可见调整说明' : '修改已保存')
+    await occupy.saveManagerEdit(item.id, value, {
+      pass,
+      adjustNote: note.value,
+      scope: mapScope.value ? 'MAP' : undefined,
+    })
+    ui.toast(
+      mapScope.value
+        ? '已保存占道位置与申请内容'
+        : pass
+          ? '已修改并通过，分包端可见调整说明'
+          : '修改已保存',
+    )
     router.replace(`/manager/app/${item.id}`)
   } catch (error) {
     ui.toast(error instanceof ApiError ? error.message : '保存失败')
@@ -93,6 +137,17 @@ function confirmSave(): void {
   ask.value = null
   void save(pass, true)
 }
+
+/** 总图改单里的安全措施多选（完整编辑由 OccupyForm 负责） */
+function toggleSafety(measure: SafetyMeasure): void {
+  const value = form.value
+  if (!value) return
+  const on = value.safety.includes(measure)
+  form.value = {
+    ...value,
+    safety: on ? value.safety.filter((item) => item !== measure) : [...value.safety, measure],
+  }
+}
 </script>
 
 <template>
@@ -105,12 +160,66 @@ function confirmSave(): void {
     />
   </AppShell>
 
-  <AppShell v-else :title="intent ? '修改后通过' : '编辑本单'" :back="`/manager/app/${app.id}`">
+  <AppShell
+    v-else
+    :title="mapScope ? '修改占道' : intent ? '修改后通过' : '编辑本单'"
+    :back="`/manager/app/${app.id}`"
+  >
     <p class="hint">
-      {{ app.code }} · 可改时段、类型、用途、车辆、安全措施和路段。保存后分包端详情同步更新。
+      <template v-if="mapScope">
+        {{ app.code }} · 只可改占道位置、申请原因和安全措施；申请单位、时段与审批状态不可改。
+      </template>
+      <template v-else>
+        {{ app.code }} · 可改时段、类型、用途、车辆、安全措施和路段。保存后分包端详情同步更新。
+      </template>
     </p>
 
-    <div id="edit-time">
+    <!-- 总图改单：只读展示单位与时段，避免顺手改掉审批依据 -->
+    <div v-if="mapScope" class="form-sheet">
+      <div class="form-row">
+        <span>申请单位</span>
+        <b class="field-lock">{{ form.applicantUnit || '—' }}</b>
+      </div>
+      <div class="form-row">
+        <span>联系人</span>
+        <b class="field-lock">{{ form.contact || '—' }} {{ form.phone }}</b>
+      </div>
+      <div class="form-row">
+        <span>申请时段</span>
+        <b class="field-lock">{{ periodText }}</b>
+      </div>
+      <div class="form-row">
+        <span>占道时间</span>
+        <b class="field-lock">{{ occupyTimeText }}</b>
+      </div>
+      <label class="form-row stack" data-field="reason">
+        <span><i>*</i>申请原因</span>
+        <textarea
+          rows="3"
+          :value="form.reason"
+          placeholder="请填写申请原因"
+          @input="form = { ...form, reason: ($event.target as HTMLTextAreaElement).value }"
+        />
+      </label>
+      <div class="form-block" data-field="safety">
+        <span><i>*</i>安全措施</span>
+        <div class="check-grid">
+          <button
+            v-for="item in meta.data.safetyMeasures"
+            :key="item"
+            type="button"
+            class="check"
+            :class="{ on: form.safety.includes(item as SafetyMeasure) }"
+            :aria-pressed="form.safety.includes(item as SafetyMeasure)"
+            @click="toggleSafety(item as SafetyMeasure)"
+          >
+            {{ item }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-else id="edit-time">
       <OccupyForm
         :value="form"
         lock-date
@@ -129,7 +238,7 @@ function confirmSave(): void {
       />
     </div>
 
-    <label class="field" data-field="note">
+    <label v-if="!mapScope" class="field" data-field="note">
       <span>调整说明{{ intent ? '（分包端可见）' : '' }}</span>
       <textarea
         v-model="note"
@@ -139,8 +248,23 @@ function confirmSave(): void {
     </label>
 
     <template #action>
-      <button type="button" class="btn ghost" :disabled="busy" @click="save(false)">保存修改</button>
-      <button type="button" class="btn primary" :disabled="busy" @click="save(true)">修改后通过</button>
+      <button
+        type="button"
+        :class="mapScope ? 'btn primary' : 'btn ghost'"
+        :disabled="busy"
+        @click="save(false)"
+      >
+        {{ busy ? '保存中…' : '保存修改' }}
+      </button>
+      <button
+        v-if="!mapScope"
+        type="button"
+        class="btn primary"
+        :disabled="busy"
+        @click="save(true)"
+      >
+        修改后通过
+      </button>
     </template>
 
     <BottomSheet :open="ask !== null" title="仍有冲突" @close="ask = null">

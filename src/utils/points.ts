@@ -106,12 +106,23 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
   const cycleStart = cycleStartOf(app) || app.date
   const appRange = shiftRangeText(app.startTime, app.endTime, cycleStart)
 
+  /*
+   * 车辆按路段归堆。
+   *
+   * 旧单据（以及改单时丢了绑定的单据）在库里 occupy_vehicle.segment_id 为空，
+   * 后端 VO 给的 featureId 也就是空。这种车**不能丢**：卡片（segmentViewStops）、
+   * 实时地图（livePointsOf）都是「整批挂到第一条路段」，详情地图与导出 PDF 必须同口径，
+   * 否则一张明明登记了「汽车吊 ×1」的单据，在审批详情里会退化成灰色的「路段占道」。
+   */
+  const firstRoad = app.segments[0]?.featureId ?? ''
   const vehiclesByRoad = new Map<string, VehicleLine[]>()
   for (const line of app.vehicles) {
-    if (!line.featureId) continue
-    const list = vehiclesByRoad.get(line.featureId) ?? []
+    if (!line.type) continue
+    const road = line.featureId || firstRoad
+    if (!road) continue
+    const list = vehiclesByRoad.get(road) ?? []
     list.push(line)
-    vehiclesByRoad.set(line.featureId, list)
+    vehiclesByRoad.set(road, list)
   }
 
   const push = (

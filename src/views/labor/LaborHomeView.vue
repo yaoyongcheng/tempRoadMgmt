@@ -5,7 +5,10 @@ import type { AppStatus } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { useAuthStore } from '@/stores/auth'
 import { useOccupyStore } from '@/stores/occupy'
+import { useListViewStore, type ListViewSnapshot } from '@/stores/listView'
 import { cardSearchText } from '@/utils/occupyView'
+import { queryKey } from '@/utils/listQuery'
+import type { ListParams } from '@/api/service'
 import AppShell from '@/components/shell/AppShell.vue'
 import ApplyFields from '@/components/ui/ApplyFields.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -43,9 +46,14 @@ const map = useMapStore()
 const auth = useAuthStore()
 const occupy = useOccupyStore()
 const router = useRouter()
+const listView = useListViewStore()
 
-const tab = ref<TabId>('ALL')
-const keyword = ref('')
+/** 本列表的现场编号（进详情前存、返回时还原） */
+const LIST_ID = 'labor-home' as const
+const restored: ListViewSnapshot | null = listView.get(LIST_ID)
+
+const tab = ref<TabId>((restored?.tab as TabId) || 'ALL')
+const keyword = ref(restored?.keyword ?? '')
 
 /**
  * 列表数据：接口只对劳务账号按 scope=MINE 收口到本人，管理人员不过滤（看全部）。
@@ -97,7 +105,7 @@ function atBottom(): boolean {
 
 /** 连续补页：最多 3 页；没补满 3 页且哨兵仍在视口内，等用户继续滚动再触发 */
 async function fillMore(): Promise<void> {
-  if (filling || occupy.loading) return
+  if (filling || occupy.loading || scanning.value) return
   filling = true
   try {
     let pages = 0
@@ -129,15 +137,119 @@ function retryMore(): void {
 }
 
 /**
+ * 搜索是客户端过滤（`shown`），只能过滤「已经加载进来的页」。
+ *
+ * 于是有个假空态：关键字只在第 3 页才有命中，但当前只加载到第 1 页，
+ * 直接显示「没有符合条件的申请」是错的。这里在有关键字且当前页无命中时
+ * 继续往后翻，直到命中、翻完或触到上限，期间底部显示「搜索中…」。
+ */
+const SCAN_MAX_PAGES = 20
+const scanning = ref(false)
+
+async function scanForKeyword(): Promise<void> {
+  if (scanning.value) return
+  if (!keyword.value.trim() || shown.value.length > 0 || !occupy.hasNext) return
+  scanning.value = true
+  try {
+    let pages = 0
+    while (
+      keyword.value.trim() &&
+      shown.value.length === 0 &&
+      occupy.hasNext &&
+      !occupy.moreError &&
+      pages < SCAN_MAX_PAGES
+    ) {
+      if (occupy.loading) {
+        await new Promise((r) => setTimeout(r, 120))
+        continue
+      }
+      await occupy.loadMore()
+      pages += 1
+      await nextTick()
+    }
+  } finally {
+    scanning.value = false
+  }
+}
+
+// 关键字变化 / 当前页没有命中时自动续扫，避免「还没翻到就把结果判成空」
+watch([keyword, () => shown.value.length, () => occupy.hasNext], () => {
+  void scanForKeyword()
+})
+
+/**
  * 首屏/重查：劳务固定 scope=MINE（当前账号），管理人员不传（按角色看全部），
  * 再叠加当前 tab 的状态过滤。
  */
-function reload(): void {
+function listParams(): ListParams {
   const statuses = statusesOf(tab.value)
-  void occupy.loadListPaged(PAGE_SIZE, {
-    ...(auth.isApprover ? {} : { scope: 'MINE' }),
+  return {
+    ...(auth.isApprover ? {} : { scope: 'MINE' as const }),
     ...(statuses.length ? { status: statuses } : {}),
-  })
+  }
+}
+
+function reload(): Promise<void> {
+  return occupy.loadListPaged(PAGE_SIZE, listParams())
+}
+
+/* --------------------------- 进详情 / 回来还原 --------------------------- */
+
+/** 列表真正滚动的容器（AppShell 的 .page-scroll，不是 window） */
+function scrollBox(): HTMLElement | null {
+  return document.querySelector('.page-scroll')
+}
+
+function cardOf(id: string): HTMLElement | null {
+  return document.querySelector(`.apply-card[data-id="${id}"]`)
+}
+
+/** 进详情前存现场：档位、搜索词、锚点单与其相对视口的位置 */
+function openDetail(app: { id: string }, event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const box = scrollBox()
+  if (el && box) {
+    listView.save(LIST_ID, {
+      tab: tab.value,
+      keyword: keyword.value,
+      anchorId: app.id,
+      anchorOffset: el.getBoundingClientRect().top - box.getBoundingClientRect().top,
+      scrollTop: box.scrollTop,
+    })
+  }
+  void router.push(`/labor/app/${app.id}`)
+}
+
+/**
+ * 还原现场：先定位锚点单据，找不到就继续往后翻（数据被重载时只剩第一页），
+ * 仍找不到则退回原来的滚动深度，任何情况下都不回到顶部。
+ */
+let restoreSeq = 0
+
+async function restorePosition(snap: ListViewSnapshot): Promise<void> {
+  const seq = ++restoreSeq
+  await nextTick()
+  let card = cardOf(snap.anchorId)
+  let guard = 0
+  while (!card && occupy.hasNext && guard < 20 && seq === restoreSeq) {
+    await occupy.loadMore()
+    await nextTick()
+    card = cardOf(snap.anchorId)
+    guard += 1
+  }
+  if (seq !== restoreSeq) return
+  const box = scrollBox()
+  if (!box) return
+  if (card) {
+    const top = card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+    box.scrollTop = Math.max(0, top - snap.anchorOffset)
+    card.classList.add('is-returned')
+    window.setTimeout(() => card.classList.remove('is-returned'), 1200)
+    return
+  }
+  if (snap.scrollTop > 0) {
+    box.scrollTop = Math.min(snap.scrollTop, Math.max(0, box.scrollHeight - box.clientHeight))
+  }
 }
 
 // 切 tab 重新从第一页查，避免把不同状态的数据混在一个分页游标里
@@ -145,11 +257,7 @@ watch(tab, () => {
   void reload()
 })
 
-onMounted(() => {
-  // 从详情返回时保留已加载的分页；写单据后列表会被刷成 100 条、或范围不对时重查
-  const wantScope = auth.isApprover ? undefined : 'MINE'
-  const wrongScope = occupy.listParams.scope !== wantScope
-  if (!occupy.loaded || occupy.listSize !== PAGE_SIZE || wrongScope) void reload()
+onMounted(async () => {
   if (typeof IntersectionObserver === 'function') {
     observer = new IntersectionObserver(
       (entries) => {
@@ -160,6 +268,16 @@ onMounted(() => {
     if (sentinel.value) observer.observe(sentinel.value)
   }
   window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+
+  /*
+   * 从详情返回时条件没变就不重查：内存里的列表已经是同一套条件查出来的，
+   * 重查会把已续出来的页丢掉、列表闪一下，位置也就无从还原。
+   * 条件变了（写单据后被刷成 100 条、换账号、进详情前是别的档位）才重查。
+   */
+  const sameQuery =
+    occupy.loaded && occupy.listSize === PAGE_SIZE && occupy.listKey === queryKey(listParams())
+  if (!sameQuery) await reload()
+  if (restored) await restorePosition(restored)
 })
 
 onBeforeUnmount(() => {
@@ -184,7 +302,7 @@ function openNew(): void {
         <input v-model="keyword" placeholder="搜原因、时段、占道信息" enterkeyhint="search" />
       </label>
 
-      <div class="tab-filter-row">
+      <div class="tab-filter-row is-even">
         <div class="status-pills">
           <button
             v-for="item in TABS"
@@ -202,7 +320,7 @@ function openNew(): void {
         :loading="occupy.loading && !occupy.loaded"
         :error="occupy.error"
         :empty="
-          shown.length === 0 && !occupy.loadingMore
+          shown.length === 0 && !occupy.loadingMore && !scanning && !occupy.hasNext
             ? keyword.trim()
               ? '没有符合条件的申请'
               : '这个状态下还没有申请'
@@ -219,9 +337,10 @@ function openNew(): void {
       <button
         v-for="app in occupy.error ? [] : shown"
         :key="app.id"
+        :data-id="app.id"
         type="button"
         class="apply-card"
-        @click="router.push(`/labor/app/${app.id}`)"
+        @click="openDetail(app, $event)"
       >
         <ApplyFields detailed :app="app" :features="map.features" />
       </button>
@@ -232,6 +351,7 @@ function openNew(): void {
           加载失败，点击重试
         </button>
         <span v-else-if="occupy.loadingMore">加载中…</span>
+        <span v-else-if="scanning">搜索中…</span>
         <span v-else-if="keyword.trim() && shown.length">
           匹配 {{ shown.length }} 条<span v-if="occupy.hasNext"> · 上拉继续加载</span>
         </span>

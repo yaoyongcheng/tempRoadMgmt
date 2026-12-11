@@ -2,6 +2,7 @@ import type { LiveMapVO, LivePointVO } from '@/api/vo'
 import type { RoadTone } from '@/types'
 import { DEVICE_COLORS } from '@/types'
 import { occupyWidthText } from './format'
+import { bubbleHeadline } from './occupyView'
 import { shiftRangeText } from './time'
 
 /**
@@ -108,7 +109,8 @@ export function liveViewOf(vo: LiveMapVO | null): LiveView {
     bubbles: points.map((point) => ({
       id: point.key,
       color: pointColor(point),
-      title: liveTitle(point),
+      // 与总图 / 审批详情一致：申请单位放在第一行最前面
+      title: bubbleHeadline(point.applicantUnit || point.unitShort, liveTitle(point)),
       subtitle: liveWhenText(point.startTime, point.endTime, point.date),
     })),
     rows: points.map((point) => ({
