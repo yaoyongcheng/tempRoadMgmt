@@ -1148,13 +1148,20 @@ function zoomBy(factor: number): void {
   zoomAt(viewportBox.w / 2, viewportBox.h / 2, factor)
 }
 
-function reset(): void {
+/**
+ * 回到全景。
+ *
+ * `silent` 用于程序化复位（底图异步到位后的重新对位）：那不是用户操作，
+ * 不能再发 userAct —— 详情页收到 userAct 会把信息抽屉收成 peek，
+ * 于是底图一到，抽屉就自己缩下去（申请详情偶发「一打开就是收起状态」就是这个）。
+ */
+function reset(options: { silent?: boolean } = {}): void {
   stopInertia()
   stopPageInertia()
   pointers.clear()
   dragging.value = false
   Object.assign(tf, { x: 0, y: 0, s: 1 })
-  emitUserAct('zoom')
+  if (!options.silent) emitUserAct('zoom')
   scheduleViewEmit()
 }
 
@@ -1176,7 +1183,7 @@ function restoreView(): void {
     Object.assign(tf, clamp({ x: init.x, y: init.y, s: init.s }))
     return
   }
-  reset()
+  reset({ silent: true })
 }
 
 /* 惯性：松手后按摩擦衰减继续平移，碰到边界立即停 */
@@ -2129,7 +2136,7 @@ defineExpose({ reset, getView })
         @pointerdown.stop
         @pointerup.stop
         @pointercancel.stop
-        @click.stop="reset"
+        @click.stop="reset()"
       >
         {{ resetAlign === 'left-top' ? '复位' : '全图' }}
       </button>

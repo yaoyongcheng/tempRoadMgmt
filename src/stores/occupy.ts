@@ -1,13 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import type { Application, DraftState, FormValue } from '@/types'
+import type { Application, DraftState, FormValue, PickDraft } from '@/types'
 import { mapDetail, mapSummary, toSaveRequest } from '@/api/mappers'
 import {
   approveApplication,
   approveBatch as approveBatchApi,
-  approveWithEdit,
   cancelApplication,
-  confirmMeeting as confirmMeetingApi,
   createApplication,
   fetchWorkbench,
   getApplication,
@@ -21,17 +19,27 @@ import {
   type ListParams,
   type ListScope,
 } from '@/api/service'
-import type { MeetingResultVO, WorkbenchSummaryVO } from '@/api/vo'
+import type { WorkbenchSummaryVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
 import { queryKey } from '@/utils/listQuery'
 import { useAuthStore } from './auth'
 
 const DRAFT_KEY = 'hz-occupy-draft-v1'
+const PICK_KEY = 'hz-occupy-pick-v1'
 
 function readDraft(): DraftState | null {
   try {
     const raw = sessionStorage.getItem(DRAFT_KEY)
     return raw ? (JSON.parse(raw) as DraftState) : null
+  } catch {
+    return null
+  }
+}
+
+function readPick(): PickDraft | null {
+  try {
+    const raw = sessionStorage.getItem(PICK_KEY)
+    return raw ? (JSON.parse(raw) as PickDraft) : null
   } catch {
     return null
   }
@@ -55,6 +63,8 @@ export const useOccupyStore = defineStore('occupy', () => {
   const summaries = ref<Application[]>([])
   const details = ref<Record<string, Application>>({})
   const draft = ref<DraftState | null>(readDraft())
+  /** 编辑本单 ↔ 选择占道位置（管理端）的临时草稿，见 PickDraft */
+  const pickDraft = ref<PickDraft | null>(readPick())
   const workbench = ref<WorkbenchSummaryVO | null>(null)
 
   const loading = ref(false)
@@ -93,6 +103,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     details.value = {}
     workbench.value = null
     draft.value = null
+    pickDraft.value = null
     error.value = ''
     loading.value = false
     saving.value = false
@@ -107,6 +118,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     listKey.value = ''
     try {
       sessionStorage.removeItem(DRAFT_KEY)
+      sessionStorage.removeItem(PICK_KEY)
     } catch {
       /* 隐私模式禁用存储时忽略 */
     }
@@ -159,6 +171,24 @@ export const useOccupyStore = defineStore('occupy', () => {
 
   function setDraft(next: DraftState | null): void {
     draft.value = next
+  }
+
+  watch(
+    pickDraft,
+    (value) => {
+      try {
+        if (value) sessionStorage.setItem(PICK_KEY, JSON.stringify(value))
+        else sessionStorage.removeItem(PICK_KEY)
+      } catch {
+        /* 配额问题不影响提交 */
+      }
+    },
+    { deep: true },
+  )
+
+  /** 写选段页的临时草稿：进入时放当前表单，返回编辑页后由编辑页取走并清空 */
+  function setPickDraft(next: PickDraft | null): void {
+    pickDraft.value = next
   }
 
   /**
@@ -351,7 +381,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     }
   }
 
-  /** 提交（新建或修改后重提） */
+  /** 提交（新建 / 一键新建 / 继续填写） */
   async function submitLabor(form: FormValue, editingId?: string): Promise<Application> {
     saving.value = true
     try {
@@ -384,25 +414,17 @@ export const useOccupyStore = defineStore('occupy', () => {
   }
 
   /**
-   * 管理员修改单据；pass=true 时「修改后通过」并留下调整说明。
-   * scope='MAP'（总图气泡进入）只改占道位置、申请原因、安全措施，后端按同一口径锁字段。
+   * 管理员修改单据（详情页「编辑本单」与总图改单共用）。
+   * 只保存，不改审批状态：通过/驳回走各自的动作。
    */
-  async function saveManagerEdit(
-    id: string,
-    form: FormValue,
-    opts: { pass: boolean; adjustNote?: string; scope?: 'MAP' },
-  ): Promise<Application> {
-    const payload = toSaveRequest(form, opts.pass)
-    if (opts.scope) payload.scope = opts.scope
-    const vo = opts.pass
-      ? await approveWithEdit(id, { ...payload, adjustNote: opts.adjustNote?.trim() || '' })
-      : await managerEdit(id, payload)
+  async function saveManagerEdit(id: string, form: FormValue): Promise<Application> {
+    const vo = await managerEdit(id, toSaveRequest(form, false))
     const app = mapDetail(vo)
     await refreshAfterWrite(app)
     return app
   }
 
-  /** 总图一键审批：本时段待审批（含片区经理环节）一次批完，返回成功张数 */
+  /** 总图一键审批：只终审本时段预审批（片区经理环节不参与），返回成功张数 */
   async function approveBatch(date: string, startTime: string, endTime: string): Promise<number> {
     const result = await approveBatchApi({ date, startTime, endTime, opinion: '同意' })
     // 审批改了状态：列表与按日缓存都失效，交给页面重新拉
@@ -422,22 +444,13 @@ export const useOccupyStore = defineStore('occupy', () => {
     await refreshAfterWrite(app)
   }
 
-  /** 协调会：保留最早提交的原单，驳回其余冲突单 */
+  /** 冲突收口：保留最早提交的原单，驳回其余冲突单 */
   async function resolveKeepFirst(ids: string[]): Promise<number> {
     const count = await resolveConflicts(ids)
     details.value = {}
     invalidateDays()
     await refreshAfterWrite()
     return count
-  }
-
-  /** 协调会收口；仍有冲突时后端返回 409，页面据此二次确认 */
-  async function confirmMeeting(date: string, force = false): Promise<MeetingResultVO> {
-    const result = await confirmMeetingApi(date, force)
-    details.value = {}
-    invalidateDays()
-    await refreshAfterWrite()
-    return result
   }
 
   async function loadWorkbench(): Promise<void> {
@@ -454,6 +467,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     summaries,
     details,
     draft,
+    pickDraft,
     workbench,
     loading,
     saving,
@@ -468,6 +482,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     listParams,
     listKey,
     setDraft,
+    setPickDraft,
     clearDraft,
     find,
     loadList,
@@ -486,7 +501,6 @@ export const useOccupyStore = defineStore('occupy', () => {
     createManager,
     cancelOccupy,
     resolveKeepFirst,
-    confirmMeeting,
     loadWorkbench,
   }
 })

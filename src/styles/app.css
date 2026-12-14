@@ -223,6 +223,19 @@ input[type='range'] {
   min-height: 46px;
 }
 
+/*
+ * 只有一行动作（现在的驳回 / 通过）时，行本身要吃满操作条：
+ * .action-bar 的 flex:1 原本只作用于直接子级的 .btn，包了一层 .action-row 之后
+ * 行会缩成内容宽度，两个按钮被挤到换行（「场保部 / 通过」两行）。
+ */
+.action-bar > .action-row {
+  flex: 1;
+}
+
+.action-bar > .action-row .btn {
+  min-height: 46px;
+}
+
 /* 表单补充说明 */
 .form-note {
   margin: 0;
@@ -357,7 +370,7 @@ input[type='range'] {
   white-space: nowrap;
 }
 
-/* 卡片内的文字链接（如协调会「查看冲突对比」），保持主色、不撑高卡片 */
+/* 卡片内的文字链接（如冲突对比「查看冲突对比」），保持主色、不撑高卡片 */
 .app-card .linkish.text-btn,
 .block .linkish.text-btn {
   min-height: 28px;
@@ -442,10 +455,20 @@ input[type='range'] {
   -webkit-user-select: none;
 }
 
-/* 角标 / 气泡层：屏幕坐标排版，压在道路要素之上，不参与指针事件（点击由画布统一判） */
+/*
+ * 角标 / 气泡层：屏幕坐标排版，压在道路要素之上，不参与指针事件（点击由画布统一判）。
+ *
+ * z-index + isolation 把整层收成一个独立的层叠上下文：气泡自己的 z-index 是
+ * 「6 + 序号」（拖动中的点位是 60），本来只用来决定气泡之间的先后。层不隔离时
+ * 这些值会漏到页面根上，把地图上的浮层一起压住——实测被盖过的有
+ * 「筛选」按钮与下拉菜单（z-index:5）、申请时段卡、弹层遮罩（z-index:20）、
+ * 图例与缩放按钮（3/4）。收进第 1 层后，页面上任何 z-index ≥2 的浮层都稳定在上。
+ */
 .chip-layer {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  isolation: isolate;
   pointer-events: none;
   overflow: hidden;
 }
@@ -1919,7 +1942,13 @@ input[type='range'] {
   flex-direction: column;
 }
 
+/*
+ * 申请时段卡属于页面头部，不是地图的一部分：显式排在气泡层（z-index:1）之上，
+ * 地图滚动/气泡贴到顶边时也不会压到这张卡上。
+ */
 .overview-head {
+  position: relative;
+  z-index: 2;
   flex: none;
   padding: 12px 12px 0;
 }
@@ -1995,6 +2024,46 @@ input[type='range'] {
 
 .overview-cycle.is-past::after {
   border-color: #8b95a8;
+}
+
+/* 班次筛选：申请时段下方一条分段控件（全天 / 早班 / 中班 / 晚班）。
+ * 四档等宽平分，与申请时段卡同宽同圆角语言；选中用主色实心，
+ * 未选中保持白底灰字，避免和地图上的红黄标记抢注意力。 */
+.overview-shifts {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 3px;
+  border: 1px solid #d8e2f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(22, 58, 134, 0.05);
+}
+
+.overview-shifts > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #5c6b82;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.overview-shifts > button.on {
+  background: #2457d6;
+  color: #fff;
+}
+
+/* 320~360 的窄屏：四档文字再收一点，保证「早班 6-12」不被切 */
+@media (max-width: 360px) {
+  .overview-shifts > button {
+    font-size: 12px;
+  }
 }
 
 /* 地图满幅：与实时地图同一套「flex:1 + 无圆角」写法 */

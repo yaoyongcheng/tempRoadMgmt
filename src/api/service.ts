@@ -7,8 +7,6 @@ import type {
   ConflictHitVO,
   LoginVO,
   LiveMapVO,
-  MeetingResultVO,
-  MeetingVO,
   MetaVO,
   OverviewVO,
   PageResult,
@@ -93,7 +91,14 @@ export interface ListParams {
   dateScope?: 'TODAY' | 'TOMORROW' | 'YESTERDAY' | 'ALL'
   page?: number
   size?: number
-  sort?: 'UPDATED_DESC' | 'SUBMIT_ASC' | 'APPLY_DATE_ASC'
+  /**
+   * 排序口径：
+   * - `OCCUPY_START_DESC` 占道时间开始时刻倒序（越晚开始越靠前，审批/申请列表用）
+   * - `OCCUPY_START_ASC`  占道时间开始时刻正序（待审批列表用）
+   * - `UPDATED_DESC` 更新时间倒序（后端默认）、`SUBMIT_ASC` 提交时间正序、
+   *   `APPLY_DATE_ASC` 与 OCCUPY_START_ASC 同义（保留兼容）
+   */
+  sort?: 'UPDATED_DESC' | 'SUBMIT_ASC' | 'APPLY_DATE_ASC' | 'OCCUPY_START_ASC' | 'OCCUPY_START_DESC'
 }
 
 export function listApplications(params: ListParams = {}): Promise<PageResult<ApplicationSummaryVO>> {
@@ -159,13 +164,6 @@ export function rejectApplication(id: string, opinion: string): Promise<Applicat
   })
 }
 
-export function approveWithEdit(id: string, payload: Record<string, unknown>): Promise<ApplicationDetailVO> {
-  return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}/approve-with-edit`, {
-    method: 'POST',
-    body: payload,
-  })
-}
-
 export function managerEdit(id: string, payload: Record<string, unknown>): Promise<ApplicationDetailVO> {
   return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}/manager-edit`, {
     method: 'PUT',
@@ -174,8 +172,8 @@ export function managerEdit(id: string, payload: Record<string, unknown>): Promi
 }
 
 /**
- * 一键审批（占道总图，仅场保部）：按日期 + 时段把待审批单据一次批完。
- * 返回批成功的张数与逐张失败原因。
+ * 一键审批（占道总图，仅场保部）：按日期 + 时段只终审「预审批」单据，
+ * 待审批等其它状态不参与。返回批成功的张数与逐张失败原因。
  */
 export function approveBatch(payload: {
   date: string
@@ -200,7 +198,7 @@ export function applicationConflicts(id: string): Promise<ConflictHitVO[]> {
   return request<ConflictHitVO[]>(`/applications/${encodeURIComponent(id)}/conflicts`)
 }
 
-// ---------------- 工作台 / 冲突 / 协调会 ----------------
+// ---------------- 工作台 / 冲突 ----------------
 export function fetchWorkbench(): Promise<WorkbenchSummaryVO> {
   return request<WorkbenchSummaryVO>('/workbench/summary')
 }
@@ -222,13 +220,4 @@ export function resolveConflicts(applicationIds: string[]): Promise<number> {
   })
 }
 
-export function fetchMeeting(date: string): Promise<MeetingVO> {
-  return request<MeetingVO>(`/meetings/${encodeURIComponent(date)}`)
-}
-
-export function confirmMeeting(date: string, force = false): Promise<MeetingResultVO> {
-  return request<MeetingResultVO>(`/meetings/${encodeURIComponent(date)}/confirm`, {
-    method: 'POST',
-    body: { force },
-  })
-}
+// ---------------- 地图 ----------------

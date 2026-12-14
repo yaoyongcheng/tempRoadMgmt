@@ -19,12 +19,12 @@ import StateView from '@/components/ui/StateView.vue'
  *
  * 与劳务端的「申请详情」是同一个页面：同样的地图抽屉、同样的占道信息汇总 / 申请内容 /
  * 审批记录。管理端只多两样东西 ——
- *   1. 底部操作条：驳回 / 通过（场保部通过即终审），另加「修改后通过」；
+ *   1. 底部操作条：驳回 / 通过（场保部通过即终审）；
  *   2. 抽屉里的「编辑本单」入口（只对管理人员有意义）。
  * 主体统一由 components/detail/ApplyDetailSheet.vue 渲染，避免两端各维护一套版面。
  *
  * 注意：详情页不再展示冲突信息（原「本单与 N 项申请重叠 / 查看冲突对比」已下线）。
- * 冲突数据仍由后端返回、仍用于审批列表的冲突标记与次日协调会，只是这里不画。
+ * 冲突数据仍由后端返回、仍用于审批列表的冲突标记与冲突对比页，只是这里不画。
  */
 const route = useRoute()
 const router = useRouter()
@@ -46,12 +46,19 @@ const preset = computed(() => meta.data.rejectPresets ?? REJECT_PRESETS)
 const myStage = computed<AppStatus>(() => (auth.isAreaManager ? 'PENDING' : 'SITE_PENDING'))
 const nodeName = computed(() => (auth.isAreaManager ? '片区经理' : '场保部'))
 const canAct = computed(() => app.value?.actions?.canApprove ?? app.value?.status === myStage.value)
+/**
+ * 从占道总图的气泡进来：返回固定回总图（页面现场由 overviewView 快照还原），
+ * 其余入口（列表 / 冲突对比）仍回审批列表。
+ */
+const fromMap = computed(() => route.query.from === 'map')
+const backPath = computed(() => (fromMap.value ? '/map' : '/manager'))
 const canEdit = computed(
   () =>
     app.value?.actions?.canEdit ??
-    (app.value?.status === 'PENDING' ||
-      app.value?.status === 'SITE_PENDING' ||
-      app.value?.status === 'APPROVED'),
+    (auth.isManager &&
+      (app.value?.status === 'PENDING' ||
+        app.value?.status === 'SITE_PENDING' ||
+        app.value?.status === 'APPROVED')),
 )
 
 async function load(): Promise<void> {
@@ -106,7 +113,7 @@ async function confirmReject(): Promise<void> {
 </script>
 
 <template>
-  <AppShell v-if="!app" title="审批详情" back="/manager">
+  <AppShell v-if="!app" title="审批详情" :back="backPath" back-fixed>
     <StateView
       :loading="loading"
       :error="loadError"
@@ -115,7 +122,7 @@ async function confirmReject(): Promise<void> {
     />
   </AppShell>
 
-  <AppShell v-else title="审批详情" back="/manager" flush bare>
+  <AppShell v-else title="审批详情" :back="backPath" back-fixed flush bare>
     <!-- 右上角：导出 PDF（与申请详情同一个按钮、同一套样式与交互） -->
     <template #right>
       <button type="button" class="topbar-btn" :disabled="exporting" @click="onExport">
@@ -130,33 +137,23 @@ async function confirmReject(): Promise<void> {
           v-if="canEdit"
           type="button"
           class="text-btn"
-          @click="router.push(`/manager/edit/${app.id}`)"
+          @click="router.push({ path: `/manager/edit/${app.id}`, query: fromMap ? { from: 'map' } : {} })"
         >
           编辑本单
         </button>
       </template>
 
       <!-- 冲突提示已按需求下线：详情页不再展示「与哪些申请重叠」与「查看冲突对比」入口。
-           冲突数据本身照旧由后端随单据返回，审批列表里的冲突标记与协调会入口不受影响。 -->
+           冲突数据本身照旧由后端随单据返回，审批列表里的冲突标记与冲突对比页不受影响。 -->
     </ApplyDetailSheet>
 
     <template v-if="canAct" #action>
-      <div class="action-col">
-        <div class="action-row">
-          <button type="button" class="btn ghost danger" :disabled="busy" @click="rejecting = true">
-            驳回
-          </button>
-          <button type="button" class="btn primary" :disabled="busy" @click="pass">
-            {{ nodeName }}通过
-          </button>
-        </div>
-        <button
-          v-if="auth.isManager"
-          type="button"
-          class="btn ghost block"
-          @click="router.push(`/manager/edit/${app.id}?intent=pass`)"
-        >
-          修改后通过
+      <div class="action-row">
+        <button type="button" class="btn ghost danger" :disabled="busy" @click="rejecting = true">
+          驳回
+        </button>
+        <button type="button" class="btn primary" :disabled="busy" @click="pass">
+          {{ nodeName }}通过
         </button>
       </div>
     </template>

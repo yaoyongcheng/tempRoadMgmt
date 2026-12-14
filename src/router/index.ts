@@ -95,18 +95,20 @@ const routes: RouteRecordRaw[] = [
     meta: { role: 'MANAGER', title: '编辑本单', depth: 3 },
   },
   {
+    // 编辑本单的子页：编辑页只留表单，点「占道位置」整页跳这里选段（与劳务端同一页）。
+    // depth 4 比编辑页（3）深，进入是左侧推入、返回是右滑退出。
+    path: '/manager/edit/:id/pick',
+    name: 'manager-pick',
+    component: () => import('@/views/labor/RoadPickView.vue'),
+    meta: { role: 'MANAGER', title: '选择占道位置', depth: 4 },
+  },
+  {
     path: '/manager/conflict/:featureId',
     name: 'manager-conflict',
     component: () => import('@/views/manager/ConflictView.vue'),
-    // depth 保持 2：冲突页既能从详情（2）也能从协调会（2）进入，
+    // depth 保持 2：冲突页既能从详情（2）也能从别的入口（2）进入，
     // 页内又会跳到别的申请详情（2）——加深度会把那次前进误判成返回。
     meta: { role: 'MANAGER', title: '冲突对比', depth: 2 },
-  },
-  {
-    path: '/manager/meeting',
-    name: 'manager-meeting',
-    component: () => import('@/views/manager/MeetingView.vue'),
-    meta: { role: 'MANAGER', title: '次日协调会', depth: 2 },
   },
   {
     // 管理端实时地图：与劳务端同一页面、同一数据口径，只是入口在审批底栏。

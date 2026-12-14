@@ -10,6 +10,7 @@ import type {
 import { guessShort, occupyText, roadLengthM, segmentText, vehiclesText } from './format'
 import {
   applyPeriodText,
+  cycleStartOf,
   nextDateISO,
   occupySpanText,
   openTimeChoices,
@@ -30,7 +31,7 @@ export function cleanVehicles(lines: VehicleLine[]): VehicleLine[] {
 
 /**
  * 单位简称：改单时如果新单位只能退回「前两个字」，保留原来的简称，
- * 免得协调会列表里的「三局」突然变成「中建」。
+ * 免得审批列表与冲突对比里的「三局」突然变成「中建」。
  */
 export function shortOf(unit: string, previous?: string): string {
   const guessed = guessShort(unit)
@@ -162,14 +163,24 @@ export function stopsFromVehicles(app: Application, segments: OccupySegment[]): 
 
 export function formFromApp(app: Application): FormValue {
   const segments = app.segments.map((seg) => ({ ...seg }))
+  /**
+   * 申请时段一律表达成「周期起点 + 次日」。
+   *
+   * 新单据 `apply_end_date` 有值、`apply_date` 存的就是周期起点；早期单据没有
+   * `apply_end_date`，只存了占用日 —— 这时要按开始钟点反推（上午的单子属于前一晚
+   * 起的那个周期，见 cycleStartOf）。不归一化的话，编辑页会把「12月7日 18:00 至
+   * 12月8日 18:00」显示成「12月8日 18:00 至 12月9日 18:00」，与审批详情差一天，
+   * 选段页的时间窗口也会整体后移一天。
+   */
+  const cycleStart = cycleStartOf(app) || app.date
   return {
     applicantUnit: app.applicantUnit,
     contact: app.contact,
     phone: app.phone,
     reason: app.reason,
     purpose: app.purpose,
-    date: app.date,
-    endDate: app.applyEndDate || '',
+    date: cycleStart,
+    endDate: cycleStart ? nextDateISO(cycleStart) : '',
     startTime: app.startTime,
     endTime: app.endTime,
     defaultOccupy: app.defaultOccupy,
@@ -274,11 +285,14 @@ export function step2Issue(
 }
 
 /** 车辆校验：放在提交前，对应设计稿的 stopError */
-export function stopIssue(form: FormValue): FormIssue | null {
+export function stopIssue(form: FormValue, allowPast = false): FormIssue | null {
   if (!form.segments.length) return { field: 'segment', message: '请在地图上选择占道道路' }
   const win = form.date ? shiftCycleWindow(form.date) : null
-  const starts = win ? openTimeChoices(win, 0, win.endOffset - 1) : []
-  const ends = win ? openTimeChoices(win, 1, win.endOffset) : []
+  // allowPast：管理端编辑已生效的单据（常常是历史单），时段本来就已经过去，
+  // 不能按「现在还能选哪些钟点」来卡；劳务端提交仍按当下过滤
+  const now = allowPast ? new Date(0) : new Date()
+  const starts = win ? openTimeChoices(win, 0, win.endOffset - 1, now) : []
+  const ends = win ? openTimeChoices(win, 1, win.endOffset, now) : []
   for (const seg of form.segments) {
     const stops = seg.stops ?? []
     if (!stops.length) return { field: 'segment', message: '请为每条道路添加车辆' }

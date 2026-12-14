@@ -243,6 +243,19 @@ export interface DraftState {
   form: FormValue
 }
 
+/**
+ * 管理端「编辑本单 → 选择占道位置」两个页面之间传的那份表单。
+ *
+ * 编辑本单页已经改成不再就地嵌选段地图，点「占道位置」整页跳去选段页，
+ * 所以必要把当前表单（含还没保存的原因、措施等）带过去；`appId` 用来防止
+ * 上一张单的草稿串到这一张上，`back` 让选段页知道该返回哪里（含 from=map）。
+ */
+export interface PickDraft {
+  appId: string
+  back: string
+  form: FormValue
+}
+
 export interface UserProfile {
   id: string
   name: string

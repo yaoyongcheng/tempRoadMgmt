@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { FormValue, RoadStop, VehicleType } from '@/types'
 import { DEVICE_COLORS } from '@/types'
 import { useAuthStore } from '@/stores/auth'
@@ -34,12 +34,18 @@ import CountStepper from '@/components/form/CountStepper.vue'
 import TimeWheelPicker from '@/components/ui/TimeWheelPicker.vue'
 
 /**
- * 选择占道位置（劳务端）
+ * 选择占道位置（劳务端 / 管理端编辑本单）
  *
  * 与设计稿一致：地图上点路添加占道位置，每个位置下可以放多台车，
  * 每台车有自己的类型、数量、全幅/半幅、占道时段和地图点位（可拖动）。
- * 结果写回草稿，返回新建页继续填其他内容。
+ *
+ * 两个入口共用这一个页面，差别只在「草稿放哪」：
+ * - 劳务端（`/labor/pick`）：读写 `occupy.draft`，返回新建页 / 一键新建页 / 继续填写页。
+ * - 管理端（`/manager/edit/:id/pick`）：读写 `occupy.pickDraft`，返回编辑本单页
+ *   （编辑页已不再就地嵌选段地图，点「占道位置」整页跳到这里）。直接深链进来
+ *   没有草稿时，退回编辑页由它初始化，避免拿空表单乱选段。
  */
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const map = useMapStore()
@@ -49,9 +55,37 @@ const ui = useUiStore()
 
 const MAX_SEGMENTS = 8
 
-const editingId = computed(() => occupy.draft?.editingId)
-const form = computed<FormValue>(() => occupy.draft?.form ?? emptyLaborForm(auth.profile))
-const back = computed(() => (editingId.value ? `/labor/edit/${editingId.value}` : '/labor/new'))
+/** 管理端编辑链路（从「编辑本单」点占道位置进来） */
+const managerMode = computed(() => route.name === 'manager-pick')
+const managerAppId = computed(() => String(route.params.id || ''))
+
+/**
+ * 管理端编辑历史单据：占道时段可能早就过去了，滚轮与默认时段不能再按「当前时刻」过滤，
+ * 传一个极早基准当「现在」，窗口内所有格子就都还能选。
+ */
+const PAST_ALLOWED = new Date(0)
+
+const editingId = computed(() => (managerMode.value ? undefined : occupy.draft?.editingId))
+const form = computed<FormValue>(() => {
+  if (managerMode.value) {
+    const pick = occupy.pickDraft
+    if (pick && pick.appId === managerAppId.value) return pick.form
+    return emptyLaborForm(auth.profile)
+  }
+  return occupy.draft?.form ?? emptyLaborForm(auth.profile)
+})
+const back = computed(() => {
+  if (managerMode.value) return occupy.pickDraft?.back ?? `/manager/edit/${managerAppId.value}`
+  return editingId.value ? `/labor/edit/${editingId.value}` : '/labor/new'
+})
+
+// 管理端深链 / 刷新后草稿没了（换了单、清了 sessionStorage）：退回编辑页重新带表单进来。
+// 编辑页看到 ?pick=1 会在加载完详情后自动再跳回这里，用户视觉上是一次直达。
+if (managerMode.value && occupy.pickDraft?.appId !== managerAppId.value) {
+  void router.replace(
+    managerAppId.value ? `/manager/edit/${managerAppId.value}?pick=1` : '/manager',
+  )
+}
 
 const activeId = ref<string | null>((form.value.segments ?? [])[0]?.featureId ?? null)
 const pending = ref(false)
@@ -244,6 +278,17 @@ const markers = computed(() =>
  * 只有「草稿里的周期已经关闭」才退回重选。
  */
 function normalizeDate(): void {
+  // 管理端编辑的是已存在的单据，日期锁定且往往早已过期（历史单）——
+  // 不能按「可选周期」校验，否则一进选段页就被判成已关闭、弹回编辑页
+  if (managerMode.value) {
+    if (!form.value.date) {
+      router.replace(back.value)
+      return
+    }
+    const endDate = nextDateISO(form.value.date)
+    if (form.value.endDate !== endDate) set({ endDate })
+    return
+  }
   if (!form.value.date) {
     const fallback = firstOpenShift()
     if (!fallback) {
@@ -275,7 +320,9 @@ const timeWindow = computed(() => shiftCycleWindow(form.value.date || todayISO()
 
 /** 新车辆的默认时段：还能选的最早开始 → 本周期终点 18:00 */
 function defaultSlot(): { startTime: string; endTime: string } | null {
-  return defaultOpenStop(timeWindow.value)
+  return managerMode.value
+    ? defaultOpenStop(timeWindow.value, PAST_ALLOWED)
+    : defaultOpenStop(timeWindow.value)
 }
 
 function stopOf(featureId: string, stopId: string): RoadStop | null {
@@ -303,9 +350,10 @@ const pickerChoices = computed<TimeChoice[]>(() => {
   const role = timePicker.value?.role
   const win = timeWindow.value
   if (!role) return []
-  if (role === 'start') return openTimeChoices(win, 0, win.endOffset - 1)
+  const now = managerMode.value ? PAST_ALLOWED : new Date()
+  if (role === 'start') return openTimeChoices(win, 0, win.endOffset - 1, now)
   const start = pickedStop.value ? offsetOf(pickedStop.value.startTime, 'start', win) : 0
-  return openTimeChoices(win, Math.min(start + 1, win.endOffset), win.endOffset)
+  return openTimeChoices(win, Math.min(start + 1, win.endOffset), win.endOffset, now)
 })
 
 const pickerValue = computed(() => {
@@ -366,6 +414,8 @@ function timeLabelOf(hm: string, role: 'start' | 'end'): string {
  */
 function normalizeStopTimes(): void {
   if (!form.value.date) return
+  // 管理端编辑历史单据：这些时间已经生效、不允许被"当前可选范围"改掉
+  if (managerMode.value) return
   const win = timeWindow.value
   const openStarts = openTimeChoices(win, 0, win.endOffset - 1)
   if (!openStarts.length) return
@@ -440,6 +490,10 @@ const summaryRows = computed(() =>
 )
 
 function setForm(next: FormValue): void {
+  if (managerMode.value) {
+    occupy.setPickDraft({ appId: managerAppId.value, back: back.value, form: next })
+    return
+  }
   occupy.setDraft({ editingId: editingId.value, form: next })
 }
 
@@ -609,7 +663,8 @@ function confirm(): void {
     ui.toast('请在地图上选择要占的道路')
     return
   }
-  const issue = stopIssue(form.value)
+  // 管理端编辑历史单据：车辆时段早已过去，按「可选钟点」校验会永远不过
+  const issue = stopIssue(form.value, managerMode.value)
   if (issue) {
     ui.toast(issue.message)
     return
@@ -617,12 +672,34 @@ function confirm(): void {
   // 回新建页之前把车辆汇总写回单据：占道时间 = 最早开始 ~ 最晚结束，
   // 占道类型/车辆设备同步刷新，返回后「占道时间」一行即为这份汇总
   setForm(withStopSummary(form.value))
+  leaveToBack()
+}
+
+/**
+ * 回到上一页表单。
+ *
+ * - 管理端（编辑本单 → 选段）：与「返回」按钮同一套语义 —— 固定回到编辑页本身，
+ *   用 replace 不叠历史，编辑页再从详情来、回详情去，不会在页面之间来回打转。
+ * - 劳务端：上一页正好是新建 / 修改页时走 `router.back()`（就地还原页面），
+ *   只有直接从别处落进来时才 push。
+ */
+function leaveToBack(): void {
+  if (managerMode.value) {
+    void router.replace(back.value)
+    return
+  }
+  const prev = (router.options.history.state as { back?: string | null } | undefined)?.back || ''
+  const prevHash = prev.includes('#') ? prev.slice(prev.indexOf('#')) : ''
+  if (prevHash && prevHash === `#${back.value}`) {
+    router.back()
+    return
+  }
   router.push(back.value)
 }
 </script>
 
 <template>
-  <AppShell title="选择占道位置" :back="back" flush bare>
+  <AppShell title="选择占道位置" :back="back" :back-fixed="managerMode" flush bare>
     <div ref="workEl" :class="mapFull ? 'pick-work is-full' : 'pick-work'">
       <div class="map-stage">
         <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>

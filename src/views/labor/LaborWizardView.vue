@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { emptyLaborForm, formFromApp, step1Issue, step2Issue, stopIssue, withStopSummary } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
-import { nextDateISO, firstOpenShift, shiftDateIssue } from '@/utils/time'
+import { nextDateISO, firstOpenShift, shiftDateIssue, shiftCycleStarts, shiftCycleWindow, openTimeChoices } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import OccupyForm from '@/components/form/OccupyForm.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -22,6 +22,20 @@ const occupy = useOccupyStore()
 const ui = useUiStore()
 
 const editingId = computed(() => (typeof route.params.id === 'string' ? route.params.id : undefined))
+
+/**
+ * 「一键新建」的来源单 id（详情页「一键新建」按钮带 `?copy=<id>` 过来）。
+ *
+ * 它只作模板：页面仍是「新建」，提交走 POST /applications 由后端重新取单号，
+ * 来源单（已驳回）不参与任何写操作，因此原单号、状态、审批意见都原样保留。
+ */
+const copyId = computed(() => {
+  if (editingId.value) return ''
+  const raw = route.query.copy
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+})
+
 const editing = ref<Application | undefined>()
 
 /**
@@ -52,14 +66,55 @@ function initialForm(): FormValue {
   return saved
 }
 
-const form = ref<FormValue | null>(editingId.value ? null : initialForm())
-const loading = ref(Boolean(editingId.value))
+const form = ref<FormValue | null>(editingId.value || copyId.value ? null : initialForm())
+const loading = ref(Boolean(editingId.value || copyId.value))
 const loadError = ref('')
 const busy = ref(false)
 
 const ready = computed(() => Boolean(form.value))
 
+/**
+ * 把已驳回单据转成「新单」的表单值（一键新建的回填）。
+ *
+ * 除申请时段外原样照抄：路段与车辆、原因、安全措施、单位/联系人/电话、用途、备注。
+ * 申请时段不能直接抄旧周期——驳回单的周期通常已经过去，后端会以「申请时段已关闭」拒绝，
+ * 所以按原钟点找「最近一个还提交得了的周期」：旧周期仍开放且这些钟点没过就保留原日期，
+ * 否则顺延到第一个装得下这些钟点的周期。用户进页面后仍可继续改。
+ */
+function copyForm(source: Application): FormValue {
+  const base = formFromApp(source)
+  const keepTimes = [
+    base.startTime,
+    ...base.segments.flatMap((seg) => (seg.stops ?? []).map((stop) => stop.startTime)),
+  ].filter(Boolean)
+  const fits = (date: string): boolean => {
+    if (!date || shiftDateIssue(date)) return false
+    const win = shiftCycleWindow(date)
+    const starts = openTimeChoices(win, 0, win.endOffset - 1)
+    return keepTimes.every((hm) => starts.some((item) => item.value === hm))
+  }
+  const date = fits(base.date) ? base.date : (shiftCycleStarts().find(fits) ?? firstOpenShift())
+  return { ...base, date, endDate: date ? nextDateISO(date) : base.endDate }
+}
+
 onMounted(async () => {
+  // 一键新建：先按模板单回填，再走和「新建」完全一致的保存/提交（POST，生成新单号）
+  if (copyId.value) {
+    loading.value = true
+    loadError.value = ''
+    const source = await occupy.loadDetail(copyId.value, 'MINE')
+    loading.value = false
+    if (!source) {
+      loadError.value = occupy.error || '没有这张单据'
+      return
+    }
+    if (source.status !== 'REJECTED') {
+      loadError.value = '只有已驳回的申请可以一键新建'
+      return
+    }
+    form.value = copyForm(source)
+    return
+  }
   if (!editingId.value) return
   loading.value = true
   loadError.value = ''
@@ -67,6 +122,11 @@ onMounted(async () => {
   loading.value = false
   if (!loaded) {
     loadError.value = occupy.error || '没有这张单据'
+    return
+  }
+  // 已驳回单不再原地改：原单要作为驳回留痕保留，再申请走「一键新建」
+  if (loaded.status !== 'DRAFT') {
+    loadError.value = '这张单据不能在这里修改，已驳回的申请请用「一键新建」'
     return
   }
   editing.value = loaded
@@ -154,7 +214,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <AppShell :title="editingId ? '修改后重提' : '新建占道申请'" back="/labor" back-fixed>
+  <AppShell :title="editingId ? '继续填写' : '新建占道申请'" back="/labor" back-fixed>
     <StateView
       v-if="loading || loadError || !ready"
       :loading="loading"

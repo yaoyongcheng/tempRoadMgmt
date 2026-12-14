@@ -30,12 +30,17 @@ const loadError = ref('')
 const busy = ref(false)
 const mine = computed(() => app.value?.ownerId === auth.profile.id)
 
-/** 底部操作：待审批可撤回、驳回可修改重提、草稿可继续填写；已审批等其他状态无操作 */
-const action = computed<'withdraw' | 'edit' | 'continue' | null>(() => {
+/**
+ * 底部操作：待审批可撤回、驳回可「一键新建」、草稿可继续填写；已审批等其他状态无操作。
+ *
+ * 已驳回**不再**原地改单重提：那张单要作为驳回留痕完整保留（单号、状态、审批意见都不动），
+ * 需要再申请时以它为模板生成一份新单据（新单号、新建时间），见 copyToNew()。
+ */
+const action = computed<'withdraw' | 'copy' | 'continue' | null>(() => {
   const item = app.value
   if (!item || !mine.value) return null
   if (item.status === 'PENDING') return 'withdraw'
-  if (item.status === 'REJECTED') return 'edit'
+  if (item.status === 'REJECTED') return 'copy'
   if (item.status === 'DRAFT') return 'continue'
   return null
 })
@@ -72,6 +77,17 @@ async function withdraw(): Promise<void> {
     busy.value = false
   }
 }
+
+/**
+ * 一键新建：以当前已驳回单据为模板，去「新建占道申请」页生成一份**新单据**。
+ *
+ * 只带单号过去（`?copy=<id>`），由新建页自己去拉详情回填；这里不做任何写操作，
+ * 原单据因此不会被覆盖：新单走 POST /applications，单号由后端业务序号重新生成。
+ */
+function copyToNew(): void {
+  if (!app.value) return
+  void router.push({ name: 'labor-new', query: { copy: app.value.id } })
+}
 </script>
 
 <template>
@@ -98,10 +114,8 @@ async function withdraw(): Promise<void> {
       <template v-if="action === 'withdraw'">
         <button type="button" class="btn ghost" :disabled="busy" @click="withdraw">撤回申请</button>
       </template>
-      <template v-else-if="action === 'edit'">
-        <button type="button" class="btn primary" @click="router.push(`/labor/edit/${app.id}`)">
-          修改后重提
-        </button>
+      <template v-else-if="action === 'copy'">
+        <button type="button" class="btn primary" @click="copyToNew">一键新建</button>
       </template>
       <template v-else-if="action === 'continue'">
         <button type="button" class="btn primary" @click="router.push(`/labor/edit/${app.id}`)">

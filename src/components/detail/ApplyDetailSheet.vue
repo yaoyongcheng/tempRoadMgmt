@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Application } from '@/types'
 import { DEVICE_COLORS } from '@/types'
+import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useMapSheet } from '@/composables/useMapSheet'
@@ -43,6 +44,7 @@ const props = withDefaults(
   { showUnit: true },
 )
 
+const auth = useAuthStore()
 const map = useMapStore()
 const meta = useMetaStore()
 
@@ -212,7 +214,7 @@ watch(
           </span>
         </div>
         <span v-if="app.source === 'MANAGER'" class="tag">管理员录入</span>
-        <p class="sentence">{{ statusSentence(app.status, app.approval?.adjustNote) }}</p>
+        <p class="sentence">{{ statusSentence(app.status, app.approval?.adjustNote, auth.isApprover) }}</p>
 
         <!-- 页面各自补充的内容（管理端：冲突提示 / 调整说明） -->
         <slot name="notice" />

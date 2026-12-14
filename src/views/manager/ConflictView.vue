@@ -131,7 +131,7 @@ async function resolve(): Promise<void> {
         v-if="later"
         type="button"
         class="btn ghost block"
-        @click="router.push(`/manager/edit/${later.id}?focus=map`)"
+        @click="router.push(`/manager/edit/${later.id}?pick=1`)"
       >
         调整后者路段
       </button>

@@ -1,28 +1,31 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { RoadTone } from '@/types'
+import type { OccupyType, RoadTone } from '@/types'
 import { DEVICE_COLORS, ROAD_HEX } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
-import { useOverviewViewStore } from '@/stores/overviewView'
+import { useOverviewViewStore, type ShiftId } from '@/stores/overviewView'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { fetchOverview } from '@/api/service'
-import type { OverviewVO } from '@/api/vo'
+import type { OverviewApplicationVO, OverviewVO } from '@/api/vo'
 import {
   addDays,
   earliestShiftDate,
   isCurrentShift,
   nextDateISO,
+  offsetOf,
   parseISODate,
+  shiftCycleWindow,
   shiftRangeText,
   shiftWindowText,
   todayISO,
   toISODate,
 } from '@/utils/time'
 import { bubbleHeadline, stopTitle } from '@/utils/occupyView'
+import { occupyWidthText } from '@/utils/format'
 import { exportOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
 import { roadBandWidth } from '@/utils/roadBand'
 import AppShell from '@/components/shell/AppShell.vue'
@@ -45,6 +48,20 @@ const FOCUSES: { id: Focus; label: string }[] = [
  */
 const SHIFT_START = '18:00'
 const SHIFT_END = '18:00'
+
+/**
+ * 班次筛选：把周期（18:00 → 次日 18:00，共 24 小时）切成三段 + 全天。
+ *
+ * 区间用的是「周期分钟轴」——0 = 当日 18:00，1440 = 次日 18:00，
+ * 与 utils/time 的 offsetOf 同一套刻度，跨零点的时段（如 20:00–02:00）不会算错。
+ * 三班正好铺满 24 小时且互不重叠：晚班 0–720、早班 720–1080、中班 1080–1440。
+ */
+const SHIFTS: { id: ShiftId; label: string; from: number; to: number }[] = [
+  { id: 'all', label: '全天', from: 0, to: 1440 },
+  { id: 'morning', label: '早班 6-12', from: 720, to: 1080 },
+  { id: 'noon', label: '中班 12-18', from: 1080, to: 1440 },
+  { id: 'night', label: '晚班 18-6', from: 0, to: 720 },
+]
 
 const auth = useAuthStore()
 /**
@@ -109,6 +126,8 @@ const cycle = ref(
 
 /** 地图筛选档：只认三档里的合法值 */
 const focus = ref<Focus>(pickFocus(snapshot?.focus))
+/** 班次筛选档：默认「全天」，即不过滤（老快照没有该字段时也落到这里） */
+const shift = ref<ShiftId>(pickShift(snapshot?.shift))
 /** 地图缩放与中心位置：交给 SiteMapView 挂载时还原 */
 const initialView = ref<MapViewState | null>(snapshot?.view ?? null)
 /** SiteMapView 上报的最新视图，卸载时写回现场 */
@@ -118,25 +137,45 @@ function pickFocus(value?: string): Focus {
   return FOCUSES.some((item) => item.id === value) ? (value as Focus) : 'all'
 }
 
+function pickShift(value?: string): ShiftId {
+  return SHIFTS.some((item) => item.id === value) ? (value as ShiftId) : 'all'
+}
+
 const mapRef = ref<{ getView?: () => MapViewState } | null>(null)
 
 function onViewChange(view: MapViewState): void {
   currentView = view
+  scheduleSave()
 }
 
 /**
- * 记现场：时段、筛选档、地图视图。在组件卸载前落盘（点气泡进详情、切底栏都走这里），
- * 地图视图再向 SiteMapView 取一次精确值 —— 节流上报可能落后于最后一次手势。
+ * 记现场：时段、筛选档、地图视图。
+ *   - 切换时段 / 筛选、拖拽缩放地图都要**立刻**落盘：浏览器刷新不触发组件卸载，
+ *     只在 onBeforeUnmount 存会让「刷新后回到默认周期」（用户选的时间丢了）。
+ *   - 地图视图再向 SiteMapView 取一次精确值 —— 节流上报可能落后于最后一次手势。
  */
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+
 function saveSnapshot(): void {
   overviewView.save({
     cycle: cycle.value,
     focus: focus.value,
+    shift: shift.value,
     view: mapRef.value?.getView?.() ?? currentView,
   })
 }
 
-onBeforeUnmount(saveSnapshot)
+function scheduleSave(): void {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveSnapshot, 300)
+}
+
+watch([cycle, focus, shift], scheduleSave)
+
+onBeforeUnmount(() => {
+  clearTimeout(saveTimer)
+  saveSnapshot()
+})
 
 /** 申请时段卡标题：12月12日 18:00 至 12月13日 18:00 */
 const periodTitle = computed(() => shiftWindowText(cycle.value))
@@ -153,10 +192,10 @@ const summary = computed(
   () => overview.value?.summary ?? { total: 0, full: 0, half: 0, conflict: 0, pending: 0, sitePending: 0 },
 )
 /**
- * 本时段待审批张数 = 片区经理环节（pending）+ 场保环节（sitePending）。
- * 总图只画预审批 / 已审批的点位，这两个数只用来判断「一键审批」有没有活可干。
+ * 一键审批的对象只有「预审批」这一档：片区经理已通过、等场保部终审。
+ * 待审批（片区经理环节）不算、也不会被批量流程顺手批掉，仍由片区经理逐张处理。
  */
-const pendingCount = computed(() => (summary.value.pending ?? 0) + (summary.value.sitePending ?? 0))
+const sitePendingCount = computed(() => summary.value.sitePending ?? 0)
 
 /**
  * 筛选只影响「怎么画」，不影响查询：接口仍按申请时段取全量，
@@ -172,6 +211,48 @@ const colors = computed<Record<string, RoadTone>>(() =>
 
 /** 仅显示道路：点位与气泡一起收掉，只看底色 */
 const showMarks = computed(() => focus.value !== 'roads')
+
+/* ------------------------------ 班次筛选 ------------------------------ */
+
+/** 当前周期的分钟轴窗口（0 = 当日 18:00，1440 = 次日 18:00） */
+const cycleWindow = computed(() => shiftCycleWindow(cycle.value))
+
+/** 当前选中的班次区间；「全天」等于不过滤 */
+const shiftRange = computed(() => SHIFTS.find((item) => item.id === shift.value) ?? SHIFTS[0])
+
+/** 车辆时段在周期分钟轴上的起止（起止钟点相同、或后端给了反向值时按零长处理） */
+function spanOffsets(start: string, end: string): [number, number] {
+  const win = cycleWindow.value
+  const from = offsetOf(start, 'start', win)
+  const to = offsetOf(end, 'end', win)
+  return [from, Math.max(from, to)]
+}
+
+/**
+ * 这段占道时间是否落在当前班次内。
+ *
+ * 判的是「有交集」而不是「被完全包含」：一段 14:00–20:00 的占道横跨中班与晚班，
+ * 两个班次里都该看到它，否则用户切到某班就漏掉正在干活的点位。
+ * 边界取左闭右开：12:00–18:00 只算中班，不会同时出现在早班里。
+ */
+function inShift(start: string, end: string): boolean {
+  const range = shiftRange.value
+  if (range.id === 'all') return true
+  const [from, to] = spanOffsets(start, end)
+  return from < range.to && to > range.from
+}
+
+/**
+ * 一张单据在这条路段上有没有当前班次的点位。
+ * 与下面画点位用的是同一套判断（有车辆行按车辆行算，老单据没有车辆行就按路段时段算），
+ * 保证「画出来的点」与「导出的点」永远一致。
+ */
+function appInShift(item: OverviewApplicationVO): boolean {
+  const stops = item.stops ?? []
+  if (stops.length) return stops.some((stop) => inShift(stop.startTime, stop.endTime))
+  const [start = '18:00', end = '18:00'] = item.time.split('-')
+  return inShift(start, end)
+}
 
 /**
  * 地图点位与气泡与「审批详情」同一套：沿路段里程摆车辆圆点，
@@ -193,25 +274,36 @@ const mapPoints = computed<MapPointItem[]>(() => {
   const out: MapPointItem[] = []
   for (const state of visibleRoads.value) {
     for (const item of state.applications) {
+      // 班次筛选：这张单在所选班次里没有任何占道时间，就连点带气泡一起不画
+      if (!appInShift(item)) continue
       const lo = Math.min(item.startM ?? 0, item.endM ?? 0)
       const hi = Math.max(item.startM ?? 0, item.endM ?? 0)
       const mid = Math.round((lo + hi) / 2)
       const stops = item.stops ?? []
       if (!stops.length) {
-        // 这条路段没绑车辆：与详情页「路段占道」兜底一致，中点摆一个灰点
+        // 这条路段没拿到车辆行（老单据车辆未绑路段）：气泡不能只剩「路段占道」，
+        // 有车型就按详情同一套文案写成「随车吊 · 半幅」；真没有车辆才退回「路段占道」。
+        const vehicles = (item.vehicles ?? []).filter(Boolean)
         const [start = '18:00', end = '18:00'] = item.time.split('-')
         out.push({
           id: `${item.id}-${state.featureId}-road`,
           appId: String(item.id),
           featureId: state.featureId,
           atM: mid,
-          color: '#6B7785',
-          title: bubbleHeadline(item.applicantUnit, '路段占道'),
+          color: DEVICE_COLORS[vehicles[0]] || '#6B7785',
+          title: bubbleHeadline(
+            item.applicantUnit,
+            vehicles.length
+              ? `${vehicles.join('、')} · ${occupyWidthText(item.occupyType as OccupyType)}`
+              : '路段占道',
+          ),
           subtitle: shiftRangeText(start, end, cycle.value),
         })
         continue
       }
       stops.forEach((stop, index) => {
+        // 一台车一个气泡：这台的时段不在所选班次内就单独跳过，同单其它车照常显示
+        if (!inShift(stop.startTime, stop.endTime)) return
         const atM = Math.round(Math.min(hi, Math.max(lo, stop.atM ?? mid)))
         out.push({
           id: `${item.id}-${state.featureId}-${index}`,
@@ -230,6 +322,11 @@ const mapPoints = computed<MapPointItem[]>(() => {
   }
   return out
 })
+
+/** 所选班次里一个点位都没有：给一句提示，免得以为地图坏了 */
+const shiftEmpty = computed(
+  () => !loading.value && !loadError.value && showMarks.value && shift.value !== 'all' && !mapPoints.value.length,
+)
 
 const markers = computed(() =>
   mapPoints.value.map((point) => ({
@@ -287,25 +384,15 @@ watch(cycle, () => {
   void loadOverview()
 }, { immediate: true })
 
-function openDetail(id: string): void {
-  router.push(`/manager/app/${id}`)
-}
-
 /**
- * 气泡框（与审批详情同一套「车辆 · 幅别 · 时间」气泡）：场保点了直接进「改单」页，
- * 且只放开占道位置 / 申请原因 / 安全措施三项（编辑页按 scope=map 收口）；
- * 片区经理只能看详情，不给任何编辑入口。
- *
- * 总图不再响应「点道路」：没有路段选中、着色说明与详情抽屉，信息全在气泡里。
+ * 气泡框 → 审批详情：场保与片区经理都进同一个详情页（气泡、汇总、审批记录与列表入口一致），
+ * 不再直接跳改单页。场保的详情页里多一个「编辑本单」入口（详情页按 actions.canEdit 显示），
+ * 片区经理只读。带 `from=map` 让详情页的返回固定回总图，且现场由 overviewView 快照还原。
  */
 function onBubbleClick(bubbleId: string): void {
   const appId = bubbleApp.value.get(bubbleId)
   if (!appId) return
-  if (canEdit.value) {
-    router.push({ path: `/manager/edit/${appId}`, query: { scope: 'map' } })
-    return
-  }
-  openDetail(appId)
+  router.push({ path: `/manager/app/${appId}`, query: { from: 'map' } })
 }
 
 function pickCycle(value: string): void {
@@ -313,23 +400,33 @@ function pickCycle(value: string): void {
   periodOpen.value = false
 }
 
-/** 一键审批：把当前周期的待审批单据一次批完（片区经理环节由场保部一并落记录） */
+/**
+ * 一键审批：先按总图当前时段统计「预审批」张数，再弹二次确认。
+ * 没有预审批就不弹层，只给一句轻提示；待审批不在此列。
+ */
 function openApprove(): void {
   if (!canEdit.value) return
-  if (!pendingCount.value) {
-    ui.toast('本时段没有待审批申请')
+  if (!sitePendingCount.value) {
+    ui.toast('当前时段没有预审批申请')
     return
   }
   approveOpen.value = true
+}
+
+/** 取消 / 点遮罩 / Esc：只关弹层，不动任何数据 */
+function closeApprove(): void {
+  if (approving.value) return
+  approveOpen.value = false
 }
 
 async function confirmApprove(): Promise<void> {
   if (approving.value) return
   approving.value = true
   try {
+    // 后端只认预审批（SITE_PENDING）：待审批与其它状态保持原样
     const approved = await occupy.approveBatch(cycle.value, SHIFT_START, SHIFT_END)
     approveOpen.value = false
-    ui.toast(approved ? `已审批 ${approved} 张申请` : '没有可审批的申请')
+    ui.toast(approved ? `已完成 ${approved} 张预审批申请的终审` : '没有可终审的预审批申请')
     await loadOverview()
   } catch (error) {
     ui.toast(error instanceof ApiError ? error.message : '一键审批失败')
@@ -350,6 +447,8 @@ async function exportPdf(): Promise<void> {
     const notes: OverviewNote[] = []
     for (const state of visibleRoads.value) {
       for (const item of state.applications) {
+        // 与屏幕同一口径：所选班次里没有占道时间的单据不进纸面件
+        if (!appInShift(item)) continue
         const id = `${item.id}-${state.featureId}`
         const startM = item.startM ?? 0
         const endM = item.endM ?? 0
@@ -389,8 +488,10 @@ async function exportPdf(): Promise<void> {
     })
     const profile = auth.profile
     const endDay = nextDateISO(cycle.value)
+    // 班次筛选也写进纸面件的标题与文件名：导出的图只含该班次的点位，不标出来会看不懂
+    const shiftText = shift.value === 'all' ? '' : `（${shiftRange.value.label}）`
     const result = await exportOverviewPdf({
-      period: shiftWindowText(cycle.value),
+      period: `${shiftWindowText(cycle.value)}${shiftText}`,
       unit: profile.unit || '',
       contact: `${profile.name} ${profile.phone}`,
       baseSvg: map.baseContent,
@@ -400,7 +501,7 @@ async function exportPdf(): Promise<void> {
       markers: showMarks.value ? markersInPdf : [],
       notes: showMarks.value ? notes : [],
       // 文件名里不能出现冒号（Windows 不允许），用「18时」代替 18:00
-      filename: `每日临时占道申请总图 ${monthDayText(cycle.value)}18时-${monthDayText(endDay)}18时.pdf`,
+      filename: `每日临时占道申请总图 ${monthDayText(cycle.value)}18时-${monthDayText(endDay)}18时${shiftText}.pdf`,
     })
     if (result === 'cancelled') return
     ui.toast(result === 'saved' ? '已导出总图 PDF' : '已分享总图 PDF')
@@ -437,6 +538,20 @@ function monthDayText(iso: string): string {
           <b>{{ periodTitle }}</b>
           <em>{{ periodState === 'past' ? '已结束' : periodState === 'now' ? '当前' : '选择' }}</em>
         </button>
+        <!-- 班次筛选：申请时段下方一条分段控件，只影响地图上画哪些点位 -->
+        <div class="overview-shifts" role="tablist" aria-label="班次筛选">
+          <button
+            v-for="item in SHIFTS"
+            :key="item.id"
+            type="button"
+            role="tab"
+            :aria-selected="shift === item.id"
+            :class="{ on: shift === item.id }"
+            @click="shift = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
         <p v-if="loadError" class="hint warn">
           {{ loadError }}
           <button type="button" class="text-btn linkish" @click="loadOverview">重新加载</button>
@@ -494,6 +609,9 @@ function monthDayText(iso: string): string {
         </div>
 
         <p v-if="loading" class="map-hint map-loading" role="status">正在加载总图…</p>
+        <p v-else-if="shiftEmpty" class="map-hint map-loading" role="status">
+          该班次暂无占道点位
+        </p>
       </div>
     </div>
 
@@ -517,16 +635,16 @@ function monthDayText(iso: string): string {
       </div>
     </BottomSheet>
 
-    <BottomSheet :open="approveOpen" title="确认一键审批" @close="approveOpen = false">
-      <p>
-        本时段有 {{ pendingCount }} 张待审批申请<span v-if="summary.pending"
-          >（其中 {{ summary.pending }} 张还在片区经理环节）</span
-        >。确认后，片区经理和场保部两个节点都会记为通过。
-      </p>
-      <p class="hint">只影响 {{ periodTitle }} 这个时段的单据。</p>
-      <button type="button" class="btn primary block" :disabled="approving" @click="confirmApprove">
-        {{ approving ? '审批中…' : '确认审批' }}
-      </button>
+    <BottomSheet :open="approveOpen" title="确认一键审批" @close="closeApprove">
+      <p>当前时段（{{ periodTitle }}）共有 <b>{{ sitePendingCount }}</b> 张预审批申请待最终终审。</p>
+      <div class="action-row">
+        <button type="button" class="btn ghost" :disabled="approving" @click="closeApprove">
+          取消
+        </button>
+        <button type="button" class="btn primary" :disabled="approving" @click="confirmApprove">
+          {{ approving ? '审批中…' : '确认终审' }}
+        </button>
+      </div>
     </BottomSheet>
 
     <template #right>

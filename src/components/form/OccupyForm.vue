@@ -26,7 +26,7 @@ import FormDot from './FormDot.vue'
 /**
  * 占道申请表单（新建 / 修改 / 管理员编辑 / 总图补录共用）
  *
- * withMap=true（劳务端新建/修改后重提）：按设计稿只保留 8 行——申请单位、联系人、
+ * withMap=true（劳务端新建 / 一键新建 / 继续填写）：按设计稿只保留 8 行——申请单位、联系人、
  * 联系电话（来自账号，只读锁定）、申请时段（选周期：某日 18:00 → 次日 18:00）、
  * 占道时间（只读，取选段页所有车辆的最早开始 ~ 最晚结束）、占道位置（转地图选段）、
  * 申请原因、安全措施。占道类型随选段带出，车辆在选段页录入，都不再占表单行。
@@ -197,8 +197,15 @@ function toggleSafety(name: string): void {
     </div>
 
     <!-- 申请时段：点开选一个周期（某日 18:00 → 次日 18:00），18:00 前含昨日、
-         18:00 后从今日起、最远后天；结束日当天 16:00 后该周期关闭 -->
-    <button type="button" class="form-row" data-field="time" @click="openCycle">
+         18:00 后从今日起、最远后天；结束日当天 16:00 后该周期关闭。
+         lock-date（编辑本单）时与审批详情同一句文案、同样不可改 -->
+    <div v-if="lockDate" class="form-row" data-field="time">
+      <span><i>*</i>申请时段</span>
+      <b :class="hasShift ? 'field-lock span' : 'field-lock is-empty'">
+        {{ hasShift ? shiftWindowText(value.date) : '—' }}
+      </b>
+    </div>
+    <button v-else type="button" class="form-row" data-field="time" @click="openCycle">
       <span><i>*</i>申请时段</span>
       <b :class="['form-pick', 'shift-pick', hasShift ? 'on' : 'is-empty']">
         <span v-if="hasShift">

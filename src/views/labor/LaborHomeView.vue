@@ -180,12 +180,16 @@ watch([keyword, () => shown.value.length, () => occupy.hasNext], () => {
 /**
  * 首屏/重查：劳务固定 scope=MINE（当前账号），管理人员不传（按角色看全部），
  * 再叠加当前 tab 的状态过滤。
+ *
+ * 排序固定按「占道时间」开始时刻倒序（越晚开始越靠前），所有 tab 一致；
+ * 交给后端排序键，翻页/刷新/切 tab 才能保持同一口径连续，不能在前端页内重排。
  */
 function listParams(): ListParams {
   const statuses = statusesOf(tab.value)
   return {
     ...(auth.isApprover ? {} : { scope: 'MINE' as const }),
     ...(statuses.length ? { status: statuses } : {}),
+    sort: 'OCCUPY_START_DESC',
   }
 }
 
@@ -297,22 +301,25 @@ function openNew(): void {
 <template>
   <AppShell title="占道申请" tab="home">
     <div class="home-list">
-      <label class="list-search">
-        <AppIcon name="search" :size="18" />
-        <input v-model="keyword" placeholder="搜原因、时段、占道信息" enterkeyhint="search" />
-      </label>
+      <!-- 搜索框与档位胶囊吸顶：列表滚动时这一块不动，只让下面的卡片走 -->
+      <div class="list-sticky">
+        <label class="list-search">
+          <AppIcon name="search" :size="18" />
+          <input v-model="keyword" placeholder="搜原因、时段、占道信息" enterkeyhint="search" />
+        </label>
 
-      <div class="tab-filter-row is-even">
-        <div class="status-pills">
-          <button
-            v-for="item in TABS"
-            :key="item.id"
-            type="button"
-            :class="{ on: tab === item.id }"
-            @click="tab = item.id"
-          >
-            {{ item.label }}
-          </button>
+        <div class="tab-filter-row is-even">
+          <div class="status-pills">
+            <button
+              v-for="item in TABS"
+              :key="item.id"
+              type="button"
+              :class="{ on: tab === item.id }"
+              @click="tab = item.id"
+            >
+              {{ item.label }}
+            </button>
+          </div>
         </div>
       </div>
 

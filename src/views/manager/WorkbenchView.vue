@@ -56,11 +56,6 @@ const pending = computed(
     occupy.workbench?.pendingCount ??
     occupy.apps.filter((app) => app.status === myPending.value).length,
 )
-const conflictCount = computed(
-  () =>
-    occupy.workbench?.conflictCount ??
-    occupy.apps.filter((app) => app.status === myPending.value && app.conflict).length,
-)
 
 /**
  * 「全部」包含的四种状态：待审批 / 预审批 / 已审批 / 已驳回。
@@ -106,8 +101,13 @@ function query(): ListParams {
   if (statuses.value.length) result.status = statuses.value
   const needle = keyword.value.trim()
   if (needle) result.keyword = needle
-  // 待审批按提交先后排，先来的先处理；其余按更新时间倒序
-  if (tab.value === 'pending') result.sort = 'SUBMIT_ASC'
+  /*
+   * 排序按「占道时间」的开始时刻：
+   *   - 待审批：正序，越早开始越靠前（先到先处理）；
+   *   - 全部 / 已驳回 / 已审批（含片区经理侧的预审批段）：倒序，越晚开始越靠前。
+   * 顺序必须交给后端排序键（而不是页内 sort），否则 offset 翻页会串页。
+   */
+  result.sort = tab.value === 'pending' ? 'OCCUPY_START_ASC' : 'OCCUPY_START_DESC'
   return result
 }
 
@@ -308,33 +308,27 @@ const emptyText = computed(() => {
 
 <template>
   <AppShell title="占道审批" tab="work">
-    <label class="list-search">
-      <AppIcon name="search" :size="18" />
-      <input v-model="keyword" placeholder="请输入关键字" />
-    </label>
+    <!-- 搜索框与档位胶囊吸顶：列表滚动时这一块不动，只让下面的卡片走 -->
+    <div class="list-sticky">
+      <label class="list-search">
+        <AppIcon name="search" :size="18" />
+        <input v-model="keyword" placeholder="请输入关键字" />
+      </label>
 
-    <div class="tab-filter-row">
-      <div class="status-pills">
-        <button
-          v-for="item in tabs"
-          :key="item.id"
-          type="button"
-          :class="tab === item.id ? 'on' : ''"
-          @click="tab = item.id"
-        >
-          {{ item.label }}
-        </button>
+      <div class="tab-filter-row">
+        <div class="status-pills">
+          <button
+            v-for="item in tabs"
+            :key="item.id"
+            type="button"
+            :class="tab === item.id ? 'on' : ''"
+            @click="tab = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </div>
     </div>
-
-    <button
-      v-if="conflictCount > 0 && auth.isManager"
-      type="button"
-      class="banner purple link-banner"
-      @click="router.push('/manager/meeting')"
-    >
-      有 {{ conflictCount }} 张申请存在路段时段重叠，进入次日协调会统一处理
-    </button>
 
     <button
       v-for="app in cards"
@@ -373,16 +367,5 @@ const emptyText = computed(() => {
         <span v-else-if="occupy.hasNext">上拉加载更多</span>
       </template>
     </div>
-
-    <template #right>
-      <button
-        v-if="auth.isManager"
-        type="button"
-        class="topbar-btn"
-        @click="router.push('/manager/meeting')"
-      >
-        协调会
-      </button>
-    </template>
   </AppShell>
 </template>

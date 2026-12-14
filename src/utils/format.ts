@@ -94,13 +94,21 @@ export function guessShort(unit: string): string {
   return unit.replace(/\s/g, '').slice(0, 2) || '单位'
 }
 
-export function statusSentence(status: AppStatus, adjustNote?: string): string {
+/**
+ * 状态提示文案。
+ *
+ * `approver` 只影响「已驳回」那句：申请人看到的是他要点的「一键新建」，
+ * 审批人没有这个按钮，只能看到「申请人可一键新建后重新提交」，不指错操作。
+ */
+export function statusSentence(status: AppStatus, adjustNote?: string, approver = false): string {
   // 文案句式对齐设计稿：先片区经理、后场保部，逐级提示卡在哪一步
   if (status === 'PENDING') return '待审批，等待片区经理审批'
   if (status === 'SITE_PENDING') return '预审批，片区经理已通过，等待场保部审批'
   if (status === 'APPROVED')
     return adjustNote ? '已审批。场保部已调整本单，请按调整说明落实现场' : '已审批，请按安全措施落实现场'
-  if (status === 'REJECTED') return '已驳回，可修改后重新提交'
+  if (status === 'REJECTED') {
+    return approver ? '已驳回，申请人可一键新建同内容单据后重新提交' : '已驳回，可一键新建同内容单据'
+  }
   return '草稿未提交'
 }
 

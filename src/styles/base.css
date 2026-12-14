@@ -102,7 +102,7 @@ padding:0 8px;
 background:#fff;
 border-bottom:1px solid #eef2f7}
 .topbar.has-right{
-/* 右槽要放得下右上角按钮（导出PDF / 协调会 / 分享）：64px 装不下 72px 的按钮，
+/* 右槽要放得下右上角按钮（导出PDF / 筛选 / 分享）：64px 装不下 72px 的按钮，
    按钮会溢出到 padding 里、贴着屏幕边被裁。左右同宽保持标题居中 */
 grid-template-columns:80px minmax(0,1fr) 80px}
 .topbar h1{
@@ -394,6 +394,28 @@ appearance:none;
 -webkit-appearance:none}
 .list-search input::placeholder{
 color:#b7c0ce}
+/* 列表页顶部筛选区（搜索框 + 档位胶囊）：吸顶固定，只让下面的卡片滚动。
+ *
+ * 用 sticky 而不是 fixed：sticky 的包含块是滚动容器（.page-scroll），天然跟着
+ * 内容区走 —— 顶栏、底部标签栏、安全区都不用手算偏移，不同屏高也不会压到底栏。
+ * 上下各外扩 12px 抵掉 .pad 的内边距，吸顶时是一条贴边的整块底板，
+ * 卡片从底板下缘切进去，两侧不会漏出滚动中的内容。
+ * 底色必须不透明：.page 本身透明，底色由 .app 给，半透明会让卡片文字透上来。 */
+.list-sticky{
+position:sticky;
+top:0;
+z-index:3;
+/* 下边距给负值抵掉底板的下内边距：卡片顶部那 10px 间距保持原样，
+ * 但吸顶时胶囊下方能留出 6px 呼吸位，内容不会紧贴着胶囊被切掉 */
+margin:-12px -12px -6px;
+padding:12px 12px 6px;
+background:var(--bg);
+/* 下缘一道很淡的投影：卡片钻到底板下面时有一道分界，不至于像被裁掉 */
+box-shadow:0 6px 10px -8px #24468252}
+/* 吸顶后底板下缘要正好落在胶囊下沿：把行自身的下边距收进底板里，
+ * 否则最后 4px 会塌陷到外面、露出一条滚动中的卡片 */
+.list-sticky .tab-filter-row{
+margin-bottom:0}
 .tab-filter-row{
 display:flex;
 align-items:center;
@@ -911,9 +933,6 @@ flex-direction:column}
 .wizard-grid .map-stage{
 flex:2.2 1 0;
 min-height:0}
-.wizard-grid .seg-list{
-flex:.8 1 0;
-overflow:auto}
 .map-stage,.overview-map,.thumb{
 position:relative;
 overflow:hidden;
@@ -933,28 +952,7 @@ background:#edeff2}
 height:150px;
 margin:8px 0}
 /* 详情页地图已并入共用抽屉（见 app.css 的 .sheet-*），旧的 .detail-map/.detail-grab 已移除 */
-.edit-map{
-margin-top:8px}
-.seg-list{
-padding:8px 0}
-.seg-item{
-display:flex;
-justify-content:space-between;
-gap:8px;
-background:#fff;
-border-radius:10px;
-padding:8px 10px;
-margin-bottom:6px}
-.seg-item b,.seg-item span{
-display:block}
-.seg-item span{
-color:var(--sub);
-font-size:12px}
-.seg-item button{
-border:0;
-background:none;
-color:var(--red);
-min-height:44px}
+/* 编辑本单页的选段地图已改成独立子页（/manager/edit/:id/pick），旧的 .edit-map/.seg-* 已移除 */
 .range-text{
 font-size:13px;
 font-weight:700;

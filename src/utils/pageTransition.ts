@@ -14,7 +14,7 @@ import type { RouteLocationNormalized } from 'vue-router'
  * 历史位置只会 +1 —— 按位置判断会把「详情 → 列表」也画成前进。
  * 层级则不受跳转方式影响：回上一层一律右滑退出。
  *
- * 同层之间（如「冲突对比 ↔ 次日协调会」互相跳）才退回看 history.state.position
+ * 同层之间（如「冲突对比 ↔ 审批详情」互相跳）才退回看 history.state.position
  * （push +1、replace 不变、浏览器后退减少），用来区分这两者。
  *
  * 不做动画的两种情况：
