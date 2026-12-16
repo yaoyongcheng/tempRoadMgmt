@@ -31,6 +31,7 @@ export function mapUser(vo: UserVO): UserProfile {
     account: vo.account,
     name: vo.name,
     unit: vo.unit,
+    unitShort: vo.unitShort,
     phone: vo.phone,
     title: vo.title || vo.roleLabel,
     role: vo.role,

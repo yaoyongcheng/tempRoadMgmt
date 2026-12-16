@@ -260,6 +260,8 @@ export interface UserProfile {
   id: string
   name: string
   unit: string
+  /** 单位四字别名（来自 sys_user.unit_short，申请单与气泡展示用） */
+  unitShort?: string
   phone: string
   title: string
   account?: string

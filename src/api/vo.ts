@@ -14,6 +14,7 @@ export interface UserVO {
   account: string
   name: string
   unit: string
+  unitShort: string
   phone: string
   title: string
   role: Role
