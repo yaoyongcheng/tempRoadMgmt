@@ -255,13 +255,13 @@ onBeforeUnmount(stopTimers)
 .wheel-hint {
   margin: 0;
   color: var(--sub);
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1.5;
 }
 
 .wheel-focus {
   margin: 6px 0 2px;
-  font-size: 16px;
+  font-size: 20px;
   font-weight: 700;
   color: #1e2a44;
   text-align: center;
@@ -351,14 +351,14 @@ onBeforeUnmount(stopTimers)
   border: 0;
   background: none;
   scroll-snap-align: center;
-  font-size: 14px;
+  font-size: 17px;
   color: var(--sub);
   white-space: nowrap;
 }
 
 .wheel-item em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 14px;
   color: #aab4c6;
 }
 

@@ -33,18 +33,23 @@ const busy = ref(false)
 const apps = computed(() => (group.value?.apps ?? []).map((app) => occupy.find(app.id) ?? app))
 const later = computed(() => apps.value[apps.value.length - 1])
 
-const slices = computed(() =>
-  apps.value.map((app) => {
-    const seg = app.segments.find((item) => item.featureId === featureId.value)
-    return {
+const slices = computed(() => {
+  const total =
+    feature.value && feature.value.geometry.kind === 'polyline'
+      ? feature.value.geometry.lengthM
+      : 0
+  if (!apps.value.length || !(total > 0)) return []
+  // 与审批详情 / 选段页一致：冲突路段整条高亮（虚线区分冲突），不按 CUSTOM 子区间截断
+  return [
+    {
       featureId: featureId.value,
-      startM: seg?.startM ?? 0,
-      endM: seg?.endM ?? 0,
+      startM: 0,
+      endM: total,
       color: ROAD_HEX.conflict,
       dash: '6 4',
-    }
-  }),
-)
+    },
+  ]
+})
 
 async function load(): Promise<void> {
   loading.value = true

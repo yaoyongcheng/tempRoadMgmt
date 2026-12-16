@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Application } from '@/types'
-import { DEVICE_COLORS } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
-import { useMetaStore } from '@/stores/meta'
 import { useMapSheet } from '@/composables/useMapSheet'
-import { statusSentence } from '@/utils/format'
+import { roadLengthM, statusSentence } from '@/utils/format'
 import { approvalTimeline } from '@/utils/approval'
 import { buildAppPoints, type AppPoint } from '@/utils/points'
-import { pointBubbles, roadColorsFor } from '@/utils/occupyView'
+import { pointBubbles, roadMapColors } from '@/utils/occupyView'
+import { LIVE_DEVICE_LEGEND, liveDeviceOf } from '@/utils/liveRoads'
 import { applyPeriodText, formatIsoCn, occupySpanText } from '@/utils/time'
 import SiteMapView from '@/components/map/SiteMapView.vue'
+import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
 import OccupySummary from '@/components/ui/OccupySummary.vue'
 import StatusPill from '@/components/ui/StatusPill.vue'
 
@@ -46,7 +46,6 @@ const props = withDefaults(
 
 const auth = useAuthStore()
 const map = useMapStore()
-const meta = useMetaStore()
 
 /* --------------------------- 地图 / 信息抽屉 --------------------------- */
 
@@ -77,7 +76,9 @@ function onMapAct(): void {
  * 这时候收起图例，把这点高度让给地图；拉回来再显示。
  */
 const mapH = computed(() => Math.max(0, workH.value - panelH.value))
-const showLegend = computed(() => legendTypes.value.length > 0 && mapH.value >= 240)
+/** 有占道点位时才出图例；抽屉拉到 tall 档地图太矮时先收起，避免压住气泡 */
+const hasPoints = computed(() => points.value.length > 0)
+const showLegend = computed(() => hasPoints.value && mapH.value >= 240)
 
 /** 地图组件实例：用于「复位」按钮恢复初始视图 */
 const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
@@ -101,17 +102,25 @@ function rebuildPoints(): void {
   }
 }
 
-/** 地图上的点位：只读（详情页不提供拖动），点位旁不显示序号角标 */
+/**
+ * 地图上的点位：只读（详情页不提供拖动），点位旁不显示序号角标。
+ * 点位形状与颜色跟图例 / 实时地图同一口径（按车型取 □ ○ ◇ △ ☆ ◎ 与对应色），
+ * 没登记车辆的兜底点位归入「其他」。
+ */
 const appMarkers = computed(() =>
   points.value.map((point) => {
-    const seg = props.app.segments.find((item) => item.featureId === point.featureId)
+    const feature = map.feature(point.featureId)
+    const length = feature ? roadLengthM(feature) : 0
+    const device = liveDeviceOf(point.vehicle?.type)
     return {
       id: point.id,
       featureId: point.featureId,
       atM: point.atM ?? 0,
-      color: point.color,
-      minM: seg ? Math.max(0, seg.startM) : 0,
-      maxM: seg && seg.endM > seg.startM ? seg.endM : undefined,
+      color: device.color,
+      shape: device.shape,
+      // 与整条占道路段（详情地图的红色路段）同范围，点位不因 CUSTOM 子区间被夹偏
+      minM: 0,
+      maxM: length > 0 ? length : undefined,
     }
   }),
 )
@@ -122,22 +131,13 @@ const unitText = computed(() => (props.showUnit === false ? '' : props.app.appli
 /** 地图气泡：申请单位在最前，后面仍是「汽车吊 · 1 辆 · 半幅」，第二行是起止时间 */
 const appBubbles = computed(() => pointBubbles(points.value, unitText.value))
 
-/** 路段高亮色与导出 PDF 同一套取色（按 segments 顺序取 ROAD_PALETTE） */
-const roadColors = computed(() => roadColorsFor(props.app.segments))
-
 /**
- * 图例只列这张单真正用到的车辆类型：一张单通常只有一两种车，
- * 把六个类型全铺上既挤又没用；没有点位时整块不出。
+ * 路段颜色与导出 PDF 同一套口径：
+ * 有点位的路段按幅别取实时地图「仅显示道路」图例色（全幅红 / 半幅黄），
+ * 没有点位的路段不给颜色，保持底图道路原本的绿色（不占道）。
+ * 与历史审批详情一致：占道路段整条路高亮（不按 CUSTOM 子区间截断）。
  */
-const legendTypes = computed(() => {
-  const used = new Set<string>()
-  for (const point of points.value) {
-    if (point.vehicle?.type) used.add(point.vehicle.type)
-  }
-  const known = meta.data.vehicleTypes.filter((name) => used.has(name))
-  const extra = [...used].filter((name) => !meta.data.vehicleTypes.includes(name))
-  return [...known, ...extra]
-})
+const roadColors = computed(() => roadMapColors(props.app.segments))
 
 /** 审批记录：提交申请等操作日志 + 审批节点，按时间升序 */
 const timeline = computed(() => approvalTimeline(props.app))
@@ -170,11 +170,11 @@ watch(
         @road-click="onMapAct"
         @bubble-click="onMapAct"
       />
-      <!-- 车辆图例：与选段页同一位置（地图底边浮层），纯说明不吃指针 -->
-      <div v-if="showLegend" class="vehicle-legend map-legend">
-        <span v-for="name in legendTypes" :key="name">
-          <i :style="{ background: DEVICE_COLORS[name] || '#6B7785' }" />
-          {{ name }}
+      <!-- 车辆图例：与实时地图「全部占道」一致（六类车型 + 各自形状 / 颜色），纯说明不吃指针 -->
+      <div v-if="showLegend" class="vehicle-legend map-legend live-legend device-legend">
+        <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
+          <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+          {{ item.name }}
         </span>
       </div>
     </div>

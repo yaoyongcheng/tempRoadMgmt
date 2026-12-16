@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { OccupyType, RoadTone } from '@/types'
-import { DEVICE_COLORS, ROAD_HEX } from '@/types'
+import { ROAD_HEX } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
@@ -25,20 +25,22 @@ import {
   toISODate,
 } from '@/utils/time'
 import { bubbleHeadline, stopTitle } from '@/utils/occupyView'
+import { LIVE_DEVICE_LEGEND, liveDeviceOf, type LiveShape } from '@/utils/liveRoads'
 import { occupyWidthText } from '@/utils/format'
 import { exportOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
 import { roadBandWidth } from '@/utils/roadBand'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
+import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
 import type { MapViewState } from '@/components/map/types'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 
 type Focus = 'all' | 'conflict' | 'roads'
 
-/** 设计稿右上角「筛选」菜单的三档 */
+/** 地图显示范围三档：与班次筛选同款 tab 形式，替代原右上角「筛选」浮层 */
 const FOCUSES: { id: Focus; label: string }[] = [
-  { id: 'all', label: '全部占道信息' },
-  { id: 'conflict', label: '冲突占道信息' },
+  { id: 'all', label: '全部占道' },
+  { id: 'conflict', label: '冲突占道' },
   { id: 'roads', label: '仅显示道路' },
 ]
 
@@ -87,8 +89,6 @@ onBeforeUnmount(() => window.clearInterval(timer))
 
 /** 申请时段弹层 */
 const periodOpen = ref(false)
-/** 地图筛选项与浮层 */
-const focusOpen = ref(false)
 /** 导出 PDF 中：按钮锁住，避免连点导出两份 */
 const exporting = ref(false)
 
@@ -198,12 +198,16 @@ const summary = computed(
 const sitePendingCount = computed(() => summary.value.sitePending ?? 0)
 
 /**
- * 筛选只影响「怎么画」，不影响查询：接口仍按申请时段取全量，
- * 冲突档只留冲突路段，仅道路档不画点位与气泡。
+ * 显示范围只影响「怎么画」，不影响查询：接口仍按申请时段取全量。
+ *   - 全部占道：所有路段 + 点位 + 气泡
+ *   - 冲突占道：只留冲突路段，并正常显示这些路段上的点位与气泡
+ *   - 仅显示道路：不画点位与气泡，且不包含冲突路段（冲突路段回到不占道底色）
  */
-const visibleRoads = computed(() =>
-  focus.value === 'conflict' ? roads.value.filter((item) => item.tone === 'conflict') : roads.value,
-)
+const visibleRoads = computed(() => {
+  if (focus.value === 'conflict') return roads.value.filter((item) => item.tone === 'conflict')
+  if (focus.value === 'roads') return roads.value.filter((item) => item.tone !== 'conflict')
+  return roads.value
+})
 
 const colors = computed<Record<string, RoadTone>>(() =>
   Object.fromEntries(visibleRoads.value.map((road) => [road.featureId, road.tone])),
@@ -265,6 +269,7 @@ interface MapPointItem {
   featureId: string
   atM: number
   color: string
+  shape: LiveShape
   title: string
   subtitle: string
 }
@@ -276,21 +281,27 @@ const mapPoints = computed<MapPointItem[]>(() => {
     for (const item of state.applications) {
       // 班次筛选：这张单在所选班次里没有任何占道时间，就连点带气泡一起不画
       if (!appInShift(item)) continue
-      const lo = Math.min(item.startM ?? 0, item.endM ?? 0)
       const hi = Math.max(item.startM ?? 0, item.endM ?? 0)
-      const mid = Math.round((lo + hi) / 2)
+      // 与详情 / 选段页同一路段口径：点位可落在整条占道路段上，不按 CUSTOM 子区间夹回。
+      const feature = map.feature(state.featureId)
+      const featureLen =
+        feature && feature.geometry.kind === 'polyline' ? feature.geometry.lengthM : 0
+      const limit = Math.max(state.roadLengthM > 0 ? state.roadLengthM : featureLen, hi, 0)
+      const mid = Math.round(limit / 2)
       const stops = item.stops ?? []
       if (!stops.length) {
         // 这条路段没拿到车辆行（老单据车辆未绑路段）：气泡不能只剩「路段占道」，
         // 有车型就按详情同一套文案写成「随车吊 · 半幅」；真没有车辆才退回「路段占道」。
         const vehicles = (item.vehicles ?? []).filter(Boolean)
         const [start = '18:00', end = '18:00'] = item.time.split('-')
+        const device = liveDeviceOf(vehicles[0])
         out.push({
           id: `${item.id}-${state.featureId}-road`,
           appId: String(item.id),
           featureId: state.featureId,
           atM: mid,
-          color: DEVICE_COLORS[vehicles[0]] || '#6B7785',
+          color: device.color,
+          shape: device.shape,
           title: bubbleHeadline(
             item.applicantUnit,
             vehicles.length
@@ -304,13 +315,15 @@ const mapPoints = computed<MapPointItem[]>(() => {
       stops.forEach((stop, index) => {
         // 一台车一个气泡：这台的时段不在所选班次内就单独跳过，同单其它车照常显示
         if (!inShift(stop.startTime, stop.endTime)) return
-        const atM = Math.round(Math.min(hi, Math.max(lo, stop.atM ?? mid)))
+        const atM = Math.round(Math.min(limit, Math.max(0, stop.atM ?? mid)))
+        const device = liveDeviceOf(stop.type)
         out.push({
           id: `${item.id}-${state.featureId}-${index}`,
           appId: String(item.id),
           featureId: state.featureId,
           atM,
-          color: DEVICE_COLORS[stop.type] || '#6B7785',
+          color: device.color,
+          shape: device.shape,
           title: bubbleHeadline(
             item.applicantUnit,
             stopTitle({ type: stop.type, count: stop.count, occupyType: stop.occupyType }),
@@ -323,25 +336,21 @@ const mapPoints = computed<MapPointItem[]>(() => {
   return out
 })
 
-/** 所选班次里一个点位都没有：给一句提示，免得以为地图坏了 */
-const shiftEmpty = computed(
-  () => !loading.value && !loadError.value && showMarks.value && shift.value !== 'all' && !mapPoints.value.length,
-)
-
 const markers = computed(() =>
   mapPoints.value.map((point) => ({
     id: point.id,
     featureId: point.featureId,
     atM: point.atM,
     color: point.color,
+    shape: point.shape,
   })),
 )
 
 /**
  * 气泡显示口径：
- *   全部占道信息 —— 所有点位的气泡一起铺出来（设计稿要求一眼看全）
- *   冲突占道信息 —— 只画冲突路段上的气泡
- *   仅显示道路 —— 不画点位也不画气泡
+ *   全部占道 —— 所有点位的气泡一起铺出来（设计稿要求一眼看全）
+ *   冲突占道 —— 只画冲突路段及其点位、气泡
+ *   仅显示道路 —— 不画点位也不画气泡，且不包含冲突路段
  */
 const bubbleList = computed(() =>
   mapPoints.value.map((point) => ({
@@ -443,45 +452,32 @@ async function exportPdf(): Promise<void> {
   if (exporting.value) return
   exporting.value = true
   try {
-    const markersInPdf: OverviewMarker[] = []
-    const notes: OverviewNote[] = []
-    for (const state of visibleRoads.value) {
-      for (const item of state.applications) {
-        // 与屏幕同一口径：所选班次里没有占道时间的单据不进纸面件
-        if (!appInShift(item)) continue
-        const id = `${item.id}-${state.featureId}`
-        const startM = item.startM ?? 0
-        const endM = item.endM ?? 0
-        markersInPdf.push({
-          id,
-          featureId: state.featureId,
-          atM: Math.round((startM + endM) / 2),
-          color: ROAD_HEX[state.tone] || '#0F3D91',
-        })
-        notes.push({
-          id,
-          title: `${item.applicantUnit} ${item.occupyText}`,
-          detail: `${item.vehicles.join('、') || '无车辆'} · ${item.time}`,
-        })
-      }
-    }
+    // 点位与气泡直接复用页面同一份 mapPoints（同一套筛选、班次、文案与车型形状 / 颜色），
+    // 保证导出纸面件与当前屏幕上的总图完全一致。
+    const markersInPdf: OverviewMarker[] = mapPoints.value.map((point) => ({
+      id: point.id,
+      featureId: point.featureId,
+      atM: point.atM,
+      color: point.color,
+      shape: point.shape,
+    }))
+    const notes: OverviewNote[] = mapPoints.value.map((point) => ({
+      id: point.id,
+      title: point.title,
+      subtitle: point.subtitle,
+    }))
+    // 与页面 SiteMapView 的 toneStroke 一致：只给 full / half / conflict 路段上色，
+    // tone 为 free 的路段不叠加颜色，保留底图原本的绿色。与历史详情一致：整条占道路段着色。
     const roadPaths = map.features.flatMap((feature) => {
       if (feature.type !== 'ROAD' || feature.geometry.kind !== 'polyline') return []
       const tone = colors.value[feature.id]
-      const color =
-        tone === 'full'
-          ? ROAD_HEX.full
-          : tone === 'half'
-            ? ROAD_HEX.half
-            : tone === 'conflict'
-              ? ROAD_HEX.conflict
-              : ROAD_HEX.free
+      if (!tone || tone === 'free') return []
       return [
         {
           id: feature.id,
           points: feature.geometry.points,
           lengthM: feature.geometry.lengthM ?? 0,
-          color,
+          color: ROAD_HEX[tone],
           band: roadBandWidth(feature.props?.width),
         },
       ]
@@ -497,9 +493,24 @@ async function exportPdf(): Promise<void> {
       baseSvg: map.baseContent,
       viewBox: map.viewBox,
       roads: roadPaths,
+      // 全量路网（含不占道 free 路段）：PDF 里判断高亮端点是否在路口，
+      // 交叉处与页面一致地拼合，不露底图绿色块
+      networkRoads: map.features.flatMap((feature) =>
+        feature.type === 'ROAD' && feature.geometry.kind === 'polyline'
+          ? [
+              {
+                id: feature.id,
+                points: feature.geometry.points,
+                band: roadBandWidth(feature.props?.width),
+              },
+            ]
+          : [],
+      ),
       roadLabels: map.roadLabels,
-      markers: showMarks.value ? markersInPdf : [],
-      notes: showMarks.value ? notes : [],
+      markers: markersInPdf,
+      notes,
+      // 图例与页面当前筛选档一致：仅显示道路 → 幅别图例；全部占道 / 冲突占道 → 六类车型图例
+      legend: focus.value === 'roads' ? 'roads' : 'device',
       // 文件名里不能出现冒号（Windows 不允许），用「18时」代替 18:00
       filename: `每日临时占道申请总图 ${monthDayText(cycle.value)}18时-${monthDayText(endDay)}18时${shiftText}.pdf`,
     })
@@ -539,7 +550,7 @@ function monthDayText(iso: string): string {
           <em>{{ periodState === 'past' ? '已结束' : periodState === 'now' ? '当前' : '选择' }}</em>
         </button>
         <!-- 班次筛选：申请时段下方一条分段控件，只影响地图上画哪些点位 -->
-        <div class="overview-shifts" role="tablist" aria-label="班次筛选">
+        <div class="overview-shifts shift-tabs" role="tablist" aria-label="班次筛选">
           <button
             v-for="item in SHIFTS"
             :key="item.id"
@@ -548,6 +559,20 @@ function monthDayText(iso: string): string {
             :aria-selected="shift === item.id"
             :class="{ on: shift === item.id }"
             @click="shift = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+        <!-- 地图显示范围：与班次筛选同款等宽 tab，替代原右上角「筛选」浮层菜单 -->
+        <div class="overview-shifts overview-focus" role="tablist" aria-label="地图显示范围">
+          <button
+            v-for="item in FOCUSES"
+            :key="item.id"
+            type="button"
+            role="tab"
+            :aria-selected="focus === item.id"
+            :class="{ on: focus === item.id }"
+            @click="focus = item.id"
           >
             {{ item.label }}
           </button>
@@ -572,46 +597,20 @@ function monthDayText(iso: string): string {
           @view-change="onViewChange"
         />
 
-        <!-- 右上角筛选：与实时地图的「占道信息」按钮同一位置、同一外观 -->
-        <div class="map-filter">
-          <button
-            type="button"
-            class="live-pin"
-            :class="{ on: focus !== 'all' || focusOpen }"
-            :aria-expanded="focusOpen"
-            @click="focusOpen = !focusOpen"
-          >
-            筛选
-          </button>
-          <div v-if="focusOpen" class="map-filter-menu" role="menu">
-            <button
-              v-for="item in FOCUSES"
-              :key="item.id"
-              type="button"
-              role="menuitemradio"
-              :aria-checked="focus === item.id"
-              :class="{ on: focus === item.id }"
-              @click="
-                focus = item.id;
-                focusOpen = false
-              "
-            >
-              {{ item.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="vehicle-legend map-legend live-legend">
+        <!-- 仅显示道路：全幅 / 半幅 / 不占道（不含占道冲突）；其余档位显示六类车型图例，与实时地图「全部占道」一致 -->
+        <div v-if="focus === 'roads'" class="vehicle-legend map-legend live-legend">
           <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
           <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
           <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
-          <span><i :style="{ background: ROAD_HEX.conflict }" />占道冲突</span>
+        </div>
+        <div v-else class="vehicle-legend map-legend live-legend device-legend">
+          <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
+            <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+            {{ item.name }}
+          </span>
         </div>
 
         <p v-if="loading" class="map-hint map-loading" role="status">正在加载总图…</p>
-        <p v-else-if="shiftEmpty" class="map-hint map-loading" role="status">
-          该班次暂无占道点位
-        </p>
       </div>
     </div>
 

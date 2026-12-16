@@ -106,7 +106,7 @@ input[type='range'] {
   input,
   select,
   textarea {
-    font-size: 16px;
+    font-size: 20px;
   }
 }
 
@@ -157,7 +157,7 @@ input[type='range'] {
 
 /* 底部标签栏：4 个标签时字号略收，避免 320px 屏挤在一起 */
 .tabbar a {
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.2;
   gap: 3px;
   padding-top: 4px;
@@ -176,7 +176,7 @@ input[type='range'] {
   min-height: 40px;
   margin: 4px 0 8px;
   color: #93a1b5;
-  font-size: 12px;
+  font-size: 15px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -188,7 +188,7 @@ input[type='range'] {
   border-radius: 16px;
   background: #fff;
   color: var(--primary);
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 650;
 }
 
@@ -202,7 +202,7 @@ input[type='range'] {
   display: block;
   margin-top: 4px;
   color: var(--hint);
-  font-size: 12px;
+  font-size: 15px;
 }
 
 /* 顶部统计条：工作台 / 总图共用 */
@@ -241,7 +241,7 @@ input[type='range'] {
   margin: 0;
   padding: 8px 16px 0;
   color: var(--hint);
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1.6;
 }
 
@@ -262,7 +262,7 @@ input[type='range'] {
   border-radius: 8px;
   background: #eef4ff;
   color: #3a5a91;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -307,7 +307,7 @@ input[type='range'] {
   border-radius: 12px;
   background: #163a86;
   color: #fff;
-  font-size: 13px;
+  font-size: 16px;
   box-shadow: 0 10px 24px #10233f38;
 }
 
@@ -324,7 +324,7 @@ input[type='range'] {
   border-radius: 16px;
   background: #fff;
   color: #163a86;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 700;
 }
 
@@ -336,7 +336,7 @@ input[type='range'] {
   border-radius: 50%;
   background: transparent;
   color: #cfe0ff;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 400;
 }
 
@@ -376,7 +376,7 @@ input[type='range'] {
   min-height: 28px;
   padding: 2px 0;
   color: var(--primary);
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 650;
 }
 
@@ -495,10 +495,11 @@ input[type='range'] {
  * 行高与字体度量差半个像素时最后一行就会被切掉一截（Android 上看不出来，iOS 上很明显）。
  * 同理加上 text-size-adjust: 100%，避免系统「文字大小」把 9~10px 的小字放大后撑破气泡。
  */
+/* 气泡外框统一浅灰色（不再按车型/路段着色），信息层次全靠文字字重与颜色区分 */
 .map-bubble {
   position: absolute;
   box-sizing: border-box;
-  border: 1.2px solid;
+  border: 1.2px solid #d0d5dd;
   border-radius: 6px;
   background: #fff;
   padding: 5px 9px;
@@ -512,9 +513,11 @@ input[type='range'] {
 .map-bubble .bubble-title {
   display: block;
   font-size: 10px;
-  font-weight: 600;
+  /* 申请单位 / 车辆类型 / 车辆数量不加粗 */
+  font-weight: 400;
   line-height: 13px;
-  color: #1c2836;
+  /* 气泡内文字统一黑色 */
+  color: #000;
   /* 宽度不够时折行（窄屏 320px），而不是溢出到边框外 */
   white-space: normal;
   overflow-wrap: break-word;
@@ -523,8 +526,11 @@ input[type='range'] {
 .map-bubble .bubble-sub {
   display: block;
   font-size: 9px;
+  /* 副标题里的时间等信息全部加粗 */
+  font-weight: 700;
   line-height: 13px;
-  color: #3d4d66;
+  /* 气泡内文字统一黑色 */
+  color: #000;
   white-space: normal;
   overflow-wrap: break-word;
 }
@@ -533,8 +539,11 @@ input[type='range'] {
   display: block;
   font-size: 9px;
   font-style: normal;
+  font-weight: 700;
   line-height: 13px;
   text-align: right;
+  /* 气泡内文字统一黑色 */
+  color: #000;
 }
 
 /*
@@ -563,7 +572,8 @@ input[type='range'] {
   /* 吃掉指针事件：气泡常显后，点气泡不应穿透到地图上又加进一条路段 */
   pointer-events: auto;
   padding: 3px 8px;
-  border: 1.4px solid;
+  /* 气泡外框统一浅灰色（不再按车型着色） */
+  border: 1.4px solid #d0d5dd;
   border-radius: 6px;
   background: #fff;
   /* 不裁切：iOS 上圆角 + 圆角裁切会把第二行的下缘切掉 */
@@ -575,15 +585,16 @@ input[type='range'] {
 }
 
 /*
- * 两行都是默认样式（深色），只有「时间」和「全幅/半幅」用 .is-hl 上色，
- * 颜色取气泡描边色（--pin），一眼能看出是哪条路/哪台车，又不至于整框都是彩色。
+ * 气泡内文字统一黑色：申请单位 / 车型 / 辆数常规字重（400），
+ * 「幅别 / 时间 / 倒计时」等 .is-hl 片段加粗（700），颜色同样为黑色；外框统一浅灰。
  */
 .pin-bubble .pin-bubble-title {
   display: block;
   font-size: 12px;
-  font-weight: 600;
+  /* 申请单位 / 车辆类型 / 车辆数量不加粗 */
+  font-weight: 400;
   line-height: 17px;
-  color: #1c2836;
+  color: #000;
   white-space: normal;
   overflow-wrap: break-word;
 }
@@ -591,17 +602,19 @@ input[type='range'] {
 .pin-bubble .pin-bubble-sub {
   display: block;
   font-size: 11px;
+  /* 副标题（时间 / 倒计时）整行加粗 */
+  font-weight: 700;
   line-height: 17px;
-  color: #55657e;
+  color: #000;
   white-space: normal;
   overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
 }
 
-/* 高亮片段：只给时间与全幅/半幅上色加粗，其余文字保持默认样式 */
+/* 需要加粗显示的「其他信息」（幅别、时间、倒计时）：加粗，颜色仍为黑色 */
 .map-bubble .is-hl,
 .pin-bubble .is-hl {
-  color: var(--bubble, var(--pin, #0f3d91));
+  color: #000;
   font-weight: 700;
 }
 
@@ -684,15 +697,15 @@ input[type='range'] {
   }
 
   .apply-code {
-    font-size: 15px;
+    font-size: 18px;
   }
 
   .tabbar a {
-    font-size: 10px;
+    font-size: 13px;
   }
 
   .login-hero h1 {
-    font-size: 25px;
+    font-size: 30px;
   }
 }
 
@@ -718,7 +731,7 @@ input[type='range'] {
   padding: 40px 16px;
   text-align: center;
   color: var(--hint);
-  font-size: 13px;
+  font-size: 16px;
 }
 
 .state p {
@@ -1094,7 +1107,7 @@ input[type='range'] {
   border-radius: 8px;
   background: #fff;
   color: #1e2a44;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
 }
@@ -1160,7 +1173,7 @@ input[type='range'] {
 
 .pick-grab > b,
 .sheet-grab > b {
-  font-size: 14px;
+  font-size: 17px;
   color: #1e2a44;
 }
 
@@ -1168,7 +1181,7 @@ input[type='range'] {
 .sheet-grab > em {
   margin-left: auto;
   font-style: normal;
-  font-size: 12px;
+  font-size: 15px;
   color: #8695ab;
 }
 
@@ -1215,7 +1228,7 @@ input[type='range'] {
 }
 
 .sheet-head .code {
-  font-size: 14px;
+  font-size: 17px;
 }
 
 /* 车辆图例：浮在地图底边，纯说明，不吃指针事件 */
@@ -1241,7 +1254,7 @@ input[type='range'] {
   background: rgba(255, 255, 255, 0.94);
   border-radius: 10px;
   box-shadow: 0 2px 8px rgba(20, 40, 80, 0.12);
-  font-size: 11px;
+  font-size: 12px;
   pointer-events: none;
 }
 
@@ -1261,7 +1274,14 @@ input[type='range'] {
 @media (max-width: 339px) {
   .vehicle-legend.map-legend {
     column-gap: 6px;
-    font-size: 10px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 360px) {
+  .vehicle-legend.map-legend.live-legend.device-legend {
+    gap: 4px 6px;
+    font-size: 11px;
   }
 }
 
@@ -1366,7 +1386,7 @@ input[type='range'] {
 }
 
 .form-pick.auto-window .auto-window-empty {
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .stop-row {
@@ -1397,7 +1417,7 @@ input[type='range'] {
   border-radius: 9px;
   background: var(--road, #2457d6);
   color: #fff;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -1409,7 +1429,7 @@ input[type='range'] {
 
 .stop-row-hd b {
   flex: 1;
-  font-size: 13px;
+  font-size: 16px;
 }
 
 .stop-row-hd button {
@@ -1459,7 +1479,7 @@ input[type='range'] {
   border: 0;
   border-radius: 0;
   background: transparent;
-  font-size: 14px;
+  font-size: 17px;
   text-align: center;
   /* 数字键盘 + 关掉拼写/自动纠正的残留横线 */
   -webkit-appearance: none;
@@ -1522,7 +1542,7 @@ input[type='range'] {
 .vehicle-row .count-box > .count-input {
   flex: 1;
   width: auto;
-  font-size: 15px;
+  font-size: 18px;
 }
 
 .vehicle-row .count-step {
@@ -1544,7 +1564,7 @@ input[type='range'] {
   border-radius: 8px;
   background: #fff;
   color: #1e2a44;
-  font-size: 12px;
+  font-size: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1612,7 +1632,7 @@ input[type='range'] {
   background: var(--point, #2457d6);
   border: 2px solid #fff;
   color: #fff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -1656,14 +1676,14 @@ input[type='range'] {
 }
 
 .cycle-list b {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 700;
 }
 
 .cycle-list em {
   font-style: normal;
   color: #5c6b82;
-  font-size: 12px;
+  font-size: 15px;
 }
 
 /* 申请时段：上一行窗口「12月19日 18:00 至 12月20日 18:00」，下一行时长/截止提示 */
@@ -1672,7 +1692,7 @@ input[type='range'] {
 }
 
 .form-pick.shift-pick > span em {
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 500;
   color: #8b95a8;
   line-height: 1.35;
@@ -1681,7 +1701,7 @@ input[type='range'] {
 /* 占道时间：只读长文本，允许换行，空态灰字 */
 .field-lock.span {
   max-width: 68%;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.35;
   white-space: normal;
 }
@@ -1704,19 +1724,19 @@ input[type='range'] {
 
 .pick-summary h3 {
   margin: 0 0 6px;
-  font-size: 15px;
+  font-size: 18px;
 }
 
 .pick-summary .summary-period {
   margin: 0 0 6px;
   color: #5c6b82;
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .pick-summary .hint {
   margin: 0;
   color: var(--hint);
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .pick-summary .point-road:first-of-type {
@@ -1730,7 +1750,7 @@ input[type='range'] {
   border-radius: 4px;
   font-style: normal;
   font-weight: 700;
-  font-size: 11px;
+  font-size: 14px;
   line-height: 16px;
   vertical-align: 1px;
 }
@@ -1754,16 +1774,21 @@ input[type='range'] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 让顶栏字号能用容器宽度（cqw）自适应：居中窄容器时也按实际可用宽度算 */
+  container-type: inline-size;
 }
 
 .live-now {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
   padding: 8px 12px;
-  font-size: 12px;
+  /* 整行必须一行显示：字号按顶栏实际宽度铺满（扣掉内边距、两处间距与刷新按钮），
+     留约 4% 字体差异余量；下限 10px 保证极窄屏也不遮挡 */
+  font-size: clamp(10px, calc((100cqw - 88px) / 23.4), 15px);
+  white-space: nowrap;
   color: #5c6b82;
   background: var(--bg);
 }
@@ -1772,12 +1797,10 @@ input[type='range'] {
   flex: none;
 }
 
-/* 概况文案最多占一半，点数多时省略号收掉，不把刷新按钮挤出去 */
+/* 概况完整展示，不截断、不折行；放不下时由上面的字号缩放兜住 */
 .live-now > b {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
   color: var(--text);
@@ -1788,6 +1811,33 @@ input[type='range'] {
   color: var(--hint);
 }
 
+/* 实时地图：「全部占道 / 仅显示道路」档位栏（复用总图 .overview-shifts 外观，左右与顶栏对齐） */
+.overview-shifts.live-tabs {
+  flex: none;
+  margin: 0 12px 8px;
+}
+
+/* 「全部占道」图例：六类车型（□ ○ ◇ △ ☆ ◎），比幅别图例收紧间距以排进一行 */
+.vehicle-legend.map-legend.live-legend.device-legend,
+.vehicle-legend.map-legend.device-legend {
+  gap: 4px 9px;
+  padding: 6px 8px;
+}
+
+/* 选段页车辆行头部的车型图标：与图例同一套形状，不再统一画圆点 */
+.stop-row-hd .device-shape.stop-type-shape {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.vehicle-legend .device-shape {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  display: block;
+}
+
 .live-sync {
   flex: none;
   min-height: 26px;
@@ -1796,7 +1846,7 @@ input[type='range'] {
   border-radius: 7px;
   background: #fff;
   color: var(--primary);
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .live-sync:disabled {
@@ -1824,7 +1874,7 @@ input[type='range'] {
   border-radius: 8px;
   background: #fff;
   color: #1e2a44;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
 }
@@ -1842,7 +1892,7 @@ input[type='range'] {
   border-radius: 999px;
   background: var(--primary);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 700;
   line-height: 16px;
@@ -1866,7 +1916,7 @@ input[type='range'] {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.96);
   color: #5c6b82;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   text-align: center;
   box-shadow: 0 4px 14px rgba(20, 40, 80, 0.14);
@@ -1900,7 +1950,7 @@ input[type='range'] {
   flex: 1 1 0;
   min-width: 0;
   padding: 0 4px;
-  font-size: 12.5px;
+  font-size: 16px;
   white-space: nowrap;
 }
 
@@ -1912,7 +1962,19 @@ input[type='range'] {
 
   .tab-filter-row.is-even > .status-pills > button {
     padding: 0 2px;
-    font-size: 12px;
+    font-size: 15px;
+  }
+}
+
+/* 窄屏（320~359）状态胶囊收紧内边距与间距，四个胶囊仍排一行不折成两行 */
+@media (max-width: 359px) {
+  .status-pills {
+    gap: 4px;
+  }
+
+  .status-pills button {
+    padding: 0 8px;
+    font-size: 15px;
   }
 }
 
@@ -1950,53 +2012,79 @@ input[type='range'] {
   position: relative;
   z-index: 2;
   flex: none;
-  padding: 12px 12px 0;
+  padding: 10px 12px 0;
+  /* 时段卡字号按头部实际宽度自适应（cqw），宽屏居中窄容器也能跟着缩 */
+  container-type: inline-size;
 }
 
-/* 申请时段卡：整块可点，右侧「当前 / 选择 / 已结束」+ 箭头 */
+/* 申请时段卡：压缩为单行（申请时段 + 起止时间一行显示），右侧「当前 / 选择 / 已结束」+ 箭头 */
 .overview-cycle {
   position: relative;
   width: 100%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-height: 52px;
-  margin: 0 0 8px;
-  padding: 8px 72px 8px 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  margin: 0 0 6px;
+  /* 右侧只给箭头留位置；「当前 / 已结束 / 选择」走正常流式布局，
+     不再绝对定位压在时段文案上（「已结束」三字比「当前」宽，容易遮字） */
+  padding: 6px 24px 6px 10px;
   border: 1px solid #c5d4ea;
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 2px 8px rgba(22, 58, 134, 0.06);
   text-align: left;
+  white-space: nowrap;
+  /* 必须单行完整显示且尽量铺满一行：字号随卡片实际宽度（=头部容器内容宽 cqw）自适应，
+     扣掉边框/内边距（36px）、箭头位、两处间距（12px）、「申请时段」标签（3.48f）与状态字
+     （按更宽的「已结束」2.61f 计），再留约 4% 字体差异余量 */
+  font-size: clamp(11px, calc((100cqw - 52px) / 23.6), 18px);
 }
 
 .overview-cycle > span {
+  flex: none;
   color: #5c6b82;
-  font-size: 12px;
+  font-size: 0.87em;
+  line-height: 1.2;
 }
 
 .overview-cycle > b {
-  font-size: 14px;
-  line-height: 1.35;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1em;
+  line-height: 1.25;
   color: #163a86;
+  white-space: nowrap;
+}
+
+/* 手机上（≤429）收起「申请时段」标签，把整行宽度让给时段文案 + 状态字；
+   字号公式同步换成无标签口径（少一个标签与一处间距），铺满整行且完整单行 */
+@media (max-width: 429px) {
+  .overview-cycle {
+    font-size: clamp(11px, calc((100cqw - 46px) / 20), 18px);
+  }
+
+  .overview-cycle > span {
+    display: none;
+  }
 }
 
 .overview-cycle > em {
-  position: absolute;
-  right: 28px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex: none;
+  margin-left: auto;
   font-style: normal;
-  font-size: 12px;
+  font-size: 0.87em;
   font-weight: 700;
+  line-height: 1.2;
   color: #2457d6;
+  white-space: nowrap;
 }
 
 .overview-cycle::after {
   content: "";
   position: absolute;
-  right: 14px;
+  right: 9px;
   top: 50%;
   width: 7px;
   height: 7px;
@@ -2032,7 +2120,7 @@ input[type='range'] {
 .overview-shifts {
   display: flex;
   gap: 4px;
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   padding: 3px;
   border: 1px solid #d8e2f0;
   border-radius: 12px;
@@ -2049,7 +2137,7 @@ input[type='range'] {
   border-radius: 9px;
   background: transparent;
   color: #5c6b82;
-  font-size: 12.5px;
+  font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2059,10 +2147,21 @@ input[type='range'] {
   color: #fff;
 }
 
-/* 320~360 的窄屏：四档文字再收一点，保证「早班 6-12」不被切 */
+/* 320~360 的窄屏：四档文字再收一点，保证「中班 12-18」不被切、也不互相挨住 */
 @media (max-width: 360px) {
   .overview-shifts > button {
-    font-size: 12px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 339px) {
+  .overview-shifts {
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .overview-shifts > button {
+    font-size: 13px;
   }
 }
 
@@ -2087,51 +2186,6 @@ input[type='range'] {
   height: auto;
   border-radius: 0;
 }
-
-/* 筛选浮层：右上角一颗胶囊 + 展开的菜单，位置与实时地图那颗按钮一致 */
-.map-filter {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-}
-
-.map-filter .live-pin {
-  position: static;
-}
-
-.map-filter-menu {
-  display: flex;
-  flex-direction: column;
-  min-width: 132px;
-  padding: 4px;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 4px 12px rgba(20, 40, 80, 0.16);
-}
-
-.map-filter-menu button {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #1e2a44;
-  font-size: 13px;
-  font-weight: 700;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.map-filter-menu button.on {
-  background: #eef4ff;
-  color: #2457d6;
-}
-
 
 /* 时段选择弹层里的列表（设计稿 .cycle-list.overview-cycles） */
 .cycle-list {
@@ -2172,14 +2226,14 @@ input[type='range'] {
 }
 
 .cycle-list b {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 700;
 }
 
 .cycle-list em {
   font-style: normal;
   color: #5c6b82;
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .cycle-list.overview-cycles button {

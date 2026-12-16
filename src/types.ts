@@ -307,10 +307,11 @@ export const ROAD_HEX: Record<RoadTone, string> = {
 
 export const DEVICE_COLORS: Record<string, string> = {
   汽车吊: '#1D4ED8',
-  天泵: '#EA580C',
+  // 天泵 / 登高车改用冷色系（天蓝 / 品红），避开道路图例的红 / 黄 / 绿，避免和路况色混淆
+  天泵: '#0284C7',
   随车吊: '#059669',
   地泵: '#7C3AED',
-  登高车: '#DB2777',
+  登高车: '#C026D3',
   // 历史单据里出现过的类型，保留配色
   混凝土泵车: '#C4476A',
   其他: '#6B7785',

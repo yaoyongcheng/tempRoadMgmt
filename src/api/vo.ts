@@ -252,7 +252,7 @@ export interface OverviewVO {
   roads: OverviewRoadVO[]
 }
 
-/** 实时地图点位：此刻正在占道的一台车（无车辆时为一段占道路段），带里程点位 */
+/** 实时地图点位：此刻正在占道 / 30 分钟内即将占道的一台车（无车辆时为一段占道路段），带里程点位 */
 export interface LivePointVO {
   key: string
   appId: number
@@ -265,6 +265,11 @@ export interface LivePointVO {
   occupyType: OccupyType | string
   startTime: string
   endTime: string
+  /** ACTIVE=正在占道；UPCOMING=30 分钟内即将占道（旧接口可能缺省，前端可按起止时刻兜底推算） */
+  phase?: 'ACTIVE' | 'UPCOMING'
+  /** 点位时段的绝对起止时刻（本地时间，无时区）：倒计时直接按它与当前时刻算 */
+  startAt?: string
+  endAt?: string
   date: string
   endDate?: string
   applicantUnit: string

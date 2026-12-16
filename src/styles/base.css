@@ -16,7 +16,7 @@
 --tab: 56px;
 color:var(--text);
 font-family:PingFang SC,Microsoft YaHei,Noto Sans SC,sans-serif;
-font-size:14px;
+font-size:15px;
 line-height:1.45}
 *{
 box-sizing:border-box;
@@ -72,7 +72,7 @@ box-shadow:0 18px 50px #141e3238}
 padding:28px 16px;
 text-align:center;
 color:var(--sub);
-font-size:13px}
+font-size:16px}
 .page{
 height:100%;
 min-height:0;
@@ -102,12 +102,12 @@ padding:0 8px;
 background:#fff;
 border-bottom:1px solid #eef2f7}
 .topbar.has-right{
-/* 右槽要放得下右上角按钮（导出PDF / 筛选 / 分享）：64px 装不下 72px 的按钮，
-   按钮会溢出到 padding 里、贴着屏幕边被裁。左右同宽保持标题居中 */
-grid-template-columns:80px minmax(0,1fr) 80px}
+/* 右槽要放得下右上角按钮（导出PDF / 一键审批 / 筛选 / 分享）：字号放大后 80px 装不下
+   84px 的按钮，文字会被省略号截断。左右同宽保持标题居中，同时给 320px 窄屏留够标题空间 */
+grid-template-columns:92px minmax(0,1fr) 92px}
 .topbar h1{
 margin:0;
-font-size:17px;
+font-size:20px;
 font-weight:700;
 text-align:center;
 color:#1e2a44}
@@ -127,7 +127,7 @@ border:0;
 border-radius:14px;
 background:var(--primary);
 color:#fff;
-font-size:13px;
+font-size:16px;
 font-weight:650}
 .back-btn{
 width:36px;
@@ -154,7 +154,7 @@ justify-content:center;
 gap:2px;
 text-decoration:none;
 color:#b0b8c6;
-font-size:11px}
+font-size:14px}
 .tabbar a.on{
 color:var(--primary);
 font-weight:700}
@@ -184,7 +184,7 @@ border-radius:22px;
 padding:0 14px;
 background:#eef3fb;
 color:var(--primary);
-font-size:15px;
+font-size:18px;
 font-weight:650}
 .btn.primary{
 background:linear-gradient(90deg,#5b96ff,#3b74f6);
@@ -214,7 +214,7 @@ border:0;
 border-radius:22px;
 background:linear-gradient(90deg,#5b96ff,#3b74f6);
 color:#fff;
-font-size:14px;
+font-size:17px;
 font-weight:700;
 box-shadow:0 8px 18px #3b74f659}
 .fab-apply.is-disabled{
@@ -259,7 +259,7 @@ padding:0 8px;
 border-radius:11px;
 background:#fde8e8;
 color:var(--red);
-font-size:12px;
+font-size:15px;
 font-weight:700;
 line-height:22px}
 .apply-level{
@@ -269,14 +269,14 @@ padding:0 8px;
 border-radius:11px;
 background:#e7f8ee;
 color:#1f9d62;
-font-size:12px;
+font-size:15px;
 font-weight:700;
 line-height:22px}
 .apply-code{
 flex:1;
 min-width:0;
 color:#163a86;
-font-size:16px;
+font-size:20px;
 font-weight:800;
 letter-spacing:.2px}
 .apply-card .pill{
@@ -288,7 +288,7 @@ border-radius:8px}
 display:flex;
 gap:2px;
 margin:3px 0;
-font-size:13px;
+font-size:16px;
 line-height:1.5}
 .apply-row span{
 flex:none;
@@ -313,30 +313,38 @@ align-items:center}
 margin-top:10px;
 padding-top:10px;
 border-top:1px dashed #d5deea}
+/* 列表卡片：路段分组之间收紧一些（分隔线上下留白由 10/10 收到 4/5，组名与分隔线不顶格） */
+.apply-card .point-road+.point-road{
+margin-top:4px;
+padding-top:5px}
+.apply-card .point-road+.point-road>b{
+margin-top:1px}
 .point-road>b{
 display:block;
 margin:0 0 4px;
-font-size:13px;
+font-size:16px;
 color:var(--road,#163a86)}
 .stop-line{
 display:flex;
 align-items:center;
-flex-wrap:nowrap;
-gap:4px;
+flex-wrap:wrap;
+gap:2px 4px;
 margin:4px 0;
-font-size:12px;
-line-height:18px;
-white-space:nowrap}
+font-size:15px;
+line-height:20px;
+white-space:normal}
 .stop-line b{
 flex:none;
 font-weight:650;
-line-height:18px;
+line-height:20px;
 white-space:nowrap}
 .stop-line span{
-flex:none;
+flex:0 0 auto;
+max-width:100%;
 color:#3d4d66;
-line-height:18px;
-white-space:nowrap}
+line-height:20px;
+white-space:normal;
+overflow-wrap:anywhere}
 .stop-line .occupy-tag{
 display:inline-block;
 margin:0;
@@ -344,7 +352,7 @@ padding:0 4px;
 border-radius:4px;
 font-style:normal;
 font-weight:700;
-font-size:11px;
+font-size:14px;
 line-height:16px;
 vertical-align:1px}
 .stop-line .occupy-tag.half{
@@ -388,7 +396,7 @@ border-radius:0;
 outline:0;
 box-shadow:none;
 background:transparent;
-font-size:14px;
+font-size:17px;
 color:var(--text);
 appearance:none;
 -webkit-appearance:none}
@@ -433,7 +441,7 @@ border:0;
 border-radius:16px;
 background:#eef2f7;
 color:#5c6b80;
-font-size:13px}
+font-size:16px}
 .status-pills button.on{
 background:var(--primary);
 color:#fff;
@@ -460,7 +468,7 @@ padding:12px;
 margin:10px 0}
 .block h3,.section{
 margin:14px 0 8px;
-font-size:16px}
+font-size:20px}
 .block .status-pills{
 margin-bottom:8px}
 .app-card{
@@ -476,7 +484,7 @@ cursor:default}
 .app-card p,.card p{
 margin:4px 0;
 color:var(--sub);
-font-size:13px}
+font-size:16px}
 .between{
 display:flex;
 justify-content:space-between;
@@ -484,25 +492,25 @@ align-items:center;
 gap:8px}
 .between.slim{
 flex-wrap:wrap;
-font-size:12px;
+font-size:15px;
 margin:8px 0}
 .between.slim b{
-font-size:12px;
+font-size:15px;
 font-weight:650}
 .code{
-font-size:13px}
+font-size:16px}
 .who{
-font-size:18px}
+font-size:22px}
 .home-date{
 margin:0 0 8px;
-font-size:16px;
+font-size:20px;
 font-weight:700}
 .sentence{
 margin:8px 0;
 color:var(--sub)}
 .hint{
 color:var(--hint);
-font-size:12px;
+font-size:15px;
 margin:6px 0}
 /* 审批记录节点（设计稿 .approval-node）：部门/动作蓝色标题 + 结论 + 操作人与时间 */
 .approval-node{
@@ -512,15 +520,15 @@ border-top:1px solid var(--line)}
 .approval-node b{
 display:block;
 color:var(--primary);
-font-size:13px}
+font-size:16px}
 .approval-node p{
 margin:4px 0;
 color:var(--text);
-font-size:13px}
+font-size:16px}
 .approval-node span{
 display:block;
 color:#5c6b82;
-font-size:12px}
+font-size:15px}
 .hint.warn{
 color:#9a6408}
 .tag,.flag{
@@ -531,7 +539,7 @@ padding:0 8px;
 border-radius:999px;
 background:#efe7ff;
 color:var(--purple);
-font-size:11px;
+font-size:14px;
 font-weight:700}
 .flag{
 position:absolute;
@@ -546,7 +554,7 @@ align-items:center;
 height:24px;
 padding:0 8px;
 border-radius:999px;
-font-size:12px;
+font-size:15px;
 font-weight:700;
 background:#eef2f6;
 color:var(--sub)}
@@ -575,7 +583,7 @@ border-radius:10px;
 background:#f3f7ff}
 .reply-box b{
 color:var(--primary);
-font-size:13px}
+font-size:16px}
 .reply-box p{
 margin:4px 0 0}
 .reply-input{
@@ -594,7 +602,7 @@ background:linear-gradient(90deg,#4d8dff,#3b74f6);
 color:#fff;
 border-radius:12px;
 padding:12px 14px;
-font-size:13px;
+font-size:16px;
 margin:8px 0}
 .banner.gray{
 background:#e8edf2;
@@ -608,7 +616,7 @@ color:#5b2eab}
 .banner b,.banner p{
 display:block;
 margin:4px 0;
-font-size:12px}
+font-size:15px}
 .link-banner{
 width:100%;
 text-align:left;
@@ -639,7 +647,7 @@ border:0;
 background:transparent;
 border-radius:0;
 padding:0 8px;
-font-size:13px;
+font-size:16px;
 color:#8b95a8}
 .chip.on,.check.on,.radio.on,.capsule .on{
 background:var(--primary);
@@ -673,7 +681,7 @@ min-height:36px;
 border:0;
 border-radius:999px;
 background:transparent;
-font-size:13px}
+font-size:16px}
 .radio{
 flex:1;
 min-height:44px;
@@ -689,7 +697,7 @@ padding-bottom:8px}
 .form-sheet h3{
 margin:0;
 padding:14px 16px 6px;
-font-size:16px;
+font-size:20px;
 color:#163a86}
 .form-row{
 display:flex;
@@ -703,7 +711,7 @@ border-bottom:1px solid #eef2f6}
 .form-row>span,.form-block>span{
 flex:none;
 color:#1e2a44;
-font-size:14px;
+font-size:17px;
 font-weight:650}
 .form-row>span i{
 color:#e23b3b;
@@ -723,7 +731,7 @@ gap:4px;
 margin-left:auto;
 max-width:58%;
 color:#8b95a8;
-font-size:14px;
+font-size:17px;
 font-weight:500;
 text-align:right}
 .form-pick.on{
@@ -731,7 +739,7 @@ color:#1e2a44}
 .form-pick em{
 font-style:normal;
 color:#8b95a8;
-font-size:18px;
+font-size:22px;
 line-height:1}
 .form-row.stack{
 flex-direction:column;
@@ -746,7 +754,7 @@ padding:6px 10px;
 border-radius:8px;
 background:#f3f6fb;
 color:#1e2a44;
-font-size:14px;
+font-size:17px;
 font-weight:600;
 line-height:24px;
 text-align:right;
@@ -763,7 +771,7 @@ gap:1px;
 font-weight:650;
 line-height:1.35}
 .form-pick.shift-pick>span em{
-font-size:12px;
+font-size:15px;
 font-weight:500;
 color:#8b95a8}
 .form-sheet input,.form-sheet select,.form-sheet textarea{
@@ -800,7 +808,7 @@ padding:0;
 border:0;
 background:transparent;
 color:#1e2a44;
-font-size:14px}
+font-size:17px}
 .choice svg{
 flex:none;
 width:16px;
@@ -853,7 +861,7 @@ flex-direction:row;
 align-items:center;
 gap:12px}
 .field>span,.kv span,.paper-row span{
-font-size:12px;
+font-size:15px;
 color:var(--sub)}
 .req{
 color:var(--red);
@@ -908,7 +916,7 @@ margin-bottom:10px}
 flex:1;
 min-width:0;
 text-align:center;
-font-size:13px;
+font-size:16px;
 color:#5c6b80;
 padding-bottom:6px;
 border-bottom:2px solid var(--line)}
@@ -954,7 +962,7 @@ margin:8px 0}
 /* 详情页地图已并入共用抽屉（见 app.css 的 .sheet-*），旧的 .detail-map/.detail-grab 已移除 */
 /* 编辑本单页的选段地图已改成独立子页（/manager/edit/:id/pick），旧的 .edit-map/.seg-* 已移除 */
 .range-text{
-font-size:13px;
+font-size:16px;
 font-weight:700;
 margin:6px 0}
 .map-block{
@@ -1028,7 +1036,7 @@ justify-content:center;
 gap:8px;
 background:#edeff2;
 color:var(--sub);
-font-size:12px;
+font-size:13px;
 pointer-events:none}
 .map-state button{
 pointer-events:auto;
@@ -1038,7 +1046,7 @@ border-radius:8px;
 background:#fff;
 color:var(--primary);
 padding:0 12px;
-font-size:12px;
+font-size:13px;
 box-shadow:0 2px 8px #1428501f}
 .legend{
 flex:none;
@@ -1049,7 +1057,7 @@ margin-top:8px;
 background:#fff;
 border-radius:10px;
 padding:8px 10px;
-font-size:11px;
+font-size:12px;
 color:var(--text)}
 .legend-row{
 display:flex;
@@ -1078,7 +1086,7 @@ border-radius:10px;
 background:#fff;
 color:var(--primary);
 padding:0 10px;
-font-size:12px;
+font-size:13px;
 box-shadow:0 4px 12px #14285029}
 /* 左下角：选段页等「缩放后才出现」的全图按钮 */
 .map-reset.is-left-bottom{
@@ -1153,7 +1161,7 @@ padding:8px 0 10px}
 .pick-bar b{
 flex:1;
 min-width:0;
-font-size:14px;
+font-size:17px;
 line-height:1.3;
 color:#163a86}
 .pick-bar button{
@@ -1191,7 +1199,7 @@ border:0;
 border-radius:8px;
 background:transparent;
 color:#66758c;
-font-size:13px;
+font-size:16px;
 font-weight:650;
 white-space:nowrap}
 .seg-tabs>.on{
@@ -1199,7 +1207,7 @@ background:#fff;
 color:var(--primary-deep);
 box-shadow:0 1px 3px #10233f1f}
 .seg-tabs.times>button{
-font-size:12px;
+font-size:15px;
 padding:0 1px}
 .seg-tabs>button{
 cursor:pointer}
@@ -1216,7 +1224,7 @@ pointer-events:none}
 .overview-meta{
 margin:0 0 8px;
 color:#5c6b82;
-font-size:12px;
+font-size:15px;
 line-height:1.4}
 .photo-grid{
 display:flex;
@@ -1246,7 +1254,7 @@ border:0;
 border-radius:50%;
 background:#141c289e;
 color:#fff;
-font-size:16px;
+font-size:20px;
 line-height:20px}
 .photo-actions{
 display:flex;
@@ -1259,7 +1267,7 @@ border:1px solid #c9dbff;
 border-radius:20px;
 background:#fff;
 color:var(--primary);
-font-size:14px;
+font-size:17px;
 font-weight:700}
 .photo-action:disabled{
 color:#9aa6b5;
@@ -1309,13 +1317,13 @@ color:#fff;
 text-align:center;
 border-radius:10px;
 padding:12px;
-font-size:13px}
+font-size:16px}
 .paper{
 padding:12px}
 .paper h2{
 margin:0;
 text-align:center;
-font-size:16px}
+font-size:20px}
 .paper header p{
 text-align:center;
 color:var(--sub);
@@ -1328,11 +1336,11 @@ padding:10px 0;
 border-top:1px solid var(--line)}
 .paper-row span,.kv span{
 color:#1e2a44;
-font-size:14px;
+font-size:17px;
 font-weight:650}
 .paper-row b,.kv b{
 font-weight:600;
-font-size:14px;
+font-size:17px;
 color:#1e2a44;
 overflow-wrap:anywhere}
 .timeline{
@@ -1342,7 +1350,7 @@ margin:6px 0}
 .timeline span,.timeline p{
 display:block;
 color:var(--sub);
-font-size:12px;
+font-size:15px;
 margin:2px 0}
 .stat-grid{
 display:grid;
@@ -1360,17 +1368,17 @@ box-shadow:var(--shadow)}
 padding:6px 10px 7px}
 .stat b{
 display:block;
-font-size:18px;
+font-size:22px;
 color:var(--primary);
 line-height:1.15}
 .stat-grid.flat .stat b{
-font-size:20px}
+font-size:24px}
 .stat span{
-font-size:11px;
+font-size:14px;
 color:var(--sub);
 line-height:1.2}
 .stat-grid.flat .stat span{
-font-size:12px}
+font-size:15px}
 .axis input[type=range]{
 width:100%}
 .stack{
@@ -1382,15 +1390,15 @@ margin-top:8px}
 padding:28px 16px}
 .eyebrow{
 color:var(--primary);
-font-size:12px;
+font-size:15px;
 margin:0}
 .role-page h1{
-font-size:22px;
+font-size:26px;
 line-height:1.35;
 margin:8px 0}
 .lead{
 color:var(--sub);
-font-size:13px}
+font-size:16px}
 .role-card{
 width:100%;
 text-align:left;
@@ -1404,14 +1412,14 @@ min-height:88px}
 .role-card b,.role-card span,.role-card em{
 display:block}
 .role-card b{
-font-size:16px}
+font-size:20px}
 .role-card span{
 margin-top:4px}
 .role-card em{
 margin-top:4px;
 color:var(--sub);
 font-style:normal;
-font-size:12px}
+font-size:15px}
 .reset-entry{
 margin-top:18px}
 .mine-hero{
@@ -1441,7 +1449,7 @@ align-items:center;
 gap:8px;
 min-width:0}
 .mine-name b{
-font-size:18px;
+font-size:22px;
 font-weight:700;
 line-height:1.2}
 .mine-badge{
@@ -1451,7 +1459,7 @@ padding:0 8px;
 border-radius:4px;
 background:#1f9d62;
 color:#fff;
-font-size:12px;
+font-size:15px;
 font-weight:650;
 line-height:22px}
 .mine-phone,.mine-unit{
@@ -1459,7 +1467,7 @@ display:flex;
 align-items:center;
 gap:6px;
 margin:6px 0 0;
-font-size:13px;
+font-size:16px;
 color:#fffffff0}
 .mine-unit{
 margin-top:2px}
@@ -1479,7 +1487,7 @@ padding:0 14px;
 border:0;
 background:#fff;
 text-align:left;
-font-size:15px}
+font-size:18px}
 .mine-ico{
 display:flex;
 color:#3b7cff}
@@ -1494,7 +1502,7 @@ display:flex;
 justify-content:space-between;
 gap:12px;
 margin:10px 0;
-font-size:14px}
+font-size:17px}
 .mine-info-row span{
 color:var(--sub)}
 .mine-info-row b{
@@ -1558,11 +1566,11 @@ padding:calc(42px + env(safe-area-inset-top)) 24px 0;
 color:#fff}
 .login-hero p{
 margin:0;
-font-size:14px;
+font-size:17px;
 opacity:.95}
 .login-hero h1{
 margin:10px 0 0;
-font-size:28px;
+font-size:32px;
 line-height:1.35;
 font-weight:700;
 letter-spacing:.5px}
@@ -1589,7 +1597,7 @@ min-height:48px;
 border:0;
 background:none;
 color:#98a2b3;
-font-size:16px;
+font-size:20px;
 font-weight:700;
 position:relative}
 .login-tabs button.on{
@@ -1609,7 +1617,7 @@ flex-direction:column;
 gap:6px;
 margin:10px 0}
 .login-field>span{
-font-size:13px;
+font-size:16px;
 color:#66758a}
 .login-input{
 display:flex;
@@ -1646,7 +1654,7 @@ align-items:center;
 gap:8px;
 margin:4px 0 14px;
 color:#5d6b80;
-font-size:13px}
+font-size:16px}
 .remember input{
 width:16px;
 height:16px;
@@ -1657,5 +1665,5 @@ margin-top:4px}
 .login-error{
 margin:0 0 8px;
 color:#e23b3b;
-font-size:12px}
+font-size:15px}
 

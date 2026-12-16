@@ -159,9 +159,14 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
 
   for (const seg of app.segments) {
     const list = vehiclesByRoad.get(seg.featureId) ?? []
+    // 与详情地图 / 选段页一致：路段占道时整条路高亮，兜底点位取整条路中点，
+    // 不按 CUSTOM 子区间截取（与历史审批详情口径保持一致）。
+    const feature = features.find((item) => item.id === seg.featureId)
+    const fullLen = feature && feature.geometry.kind === 'polyline' ? feature.geometry.lengthM : 0
+    const mid =
+      fullLen > 0 ? fullLen / 2 : seg.endM > seg.startM ? (seg.startM + seg.endM) / 2 : seg.startM
     if (!list.length) {
       // 该路段没录车辆：用路段中点兜一个点位，占道位置不会在列表里丢失
-      const mid = seg.endM > seg.startM ? (seg.startM + seg.endM) / 2 : seg.startM
       push(
         `seg-${seg.featureId}`,
         '路段占道',
@@ -179,7 +184,6 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
       continue
     }
     list.forEach((line, index) => {
-      const mid = seg.endM > seg.startM ? (seg.startM + seg.endM) / 2 : seg.startM
       const atM = typeof line.atM === 'number' ? line.atM : mid
       const window = vehicleWindow(app, line)
       const label = line.type ? `${line.type} ×${Math.max(1, line.count || 1)}` : '未填写车型'

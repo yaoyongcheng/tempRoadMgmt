@@ -22,3 +22,20 @@ export function isMainRoad(widthM: number | undefined | null): boolean {
 export function roadBandWidth(widthM: number | undefined | null): number {
   return isMainRoad(widthM) ? ROAD_BAND_MAIN : ROAD_BAND_MINOR
 }
+
+/**
+ * 地图上车型图例符号相对绿色路带宽度的比例：
+ * 视觉上略宽一点（1.2 倍），既贴着路带走又比绿道更醒目，页面点位与导出 PDF 共用同一口径。
+ */
+export const DEVICE_MARKER_SCALE = 1.2
+
+/**
+ * 点位符号外框（白色描边线）宽度相对符号半径的比例。
+ * 只是给符号本身描一圈线，不加白色底圈；页面与导出 PDF 共用同一口径。
+ */
+export const DEVICE_MARKER_OUTLINE_RATIO = 0.42
+
+/** 地图图例符号的外接宽度（图幅单位）：绿色路带宽度 × 1.2 */
+export function deviceMarkerWidth(widthM: number | undefined | null): number {
+  return roadBandWidth(widthM) * DEVICE_MARKER_SCALE
+}

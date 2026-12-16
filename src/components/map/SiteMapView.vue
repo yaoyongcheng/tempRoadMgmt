@@ -5,7 +5,7 @@ import { ROAD_HEX, DEVICE_COLORS } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { distanceToPolyline, pointAlong, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
 import { layoutBubbles, type BubbleSpec } from '@/utils/bubbleLayout'
-import { roadBandWidth } from '@/utils/roadBand'
+import { DEVICE_MARKER_OUTLINE_RATIO, deviceMarkerWidth, roadBandWidth } from '@/utils/roadBand'
 import { bubbleParts, type BubbleTextPart } from '@/utils/bubbleText'
 import VehicleGlyph from './VehicleGlyph.vue'
 import type { MapBubble, MapSlice, MapViewState } from './types'
@@ -32,14 +32,22 @@ const props = withDefaults(
     /** 气泡右下角的操作提示（总图用来提示「点气泡看详情」） */
     bubbleHint?: string
     /**
+     * 点位气泡文字统一黑色：去掉按车型着色，标题与副标题全部黑色。
+     * 外框在所有地图上都固定为浅灰色（见 app.css），这里不再随车型变色。
+     * 实时地图使用。
+     */
+    bubbleMono?: boolean
+    /**
      * 车辆点位：沿路段里程定位，可拖动调整。
-     * minM / maxM 限定可拖动的里程区间（选段页把它锁在当前占道路段范围内）。
+     * minM / maxM 限定可拖动的里程区间（默认整条路；调用方按整条高亮路段传入）。
      */
     markers?: {
       id: string
       featureId: string
       atM: number
       color: string
+      /** 点位形状：不传按圆点画（实时地图「全部占道」按车型传 □ / ○ / ◇ / △ / ☆ / ◎） */
+      shape?: 'square' | 'circle' | 'diamond' | 'triangle' | 'star' | 'target'
       /** 点位角标（如序号 1、2），只做展示，不参与命中 */
       label?: string
       minM?: number
@@ -100,6 +108,7 @@ const props = withDefaults(
     tapLocked: false,
     activeMarkerId: '',
     bubbleHint: '',
+    bubbleMono: false,
     interactive: true,
     showLegend: false,
     showConflictLegend: true,
@@ -224,6 +233,15 @@ const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵', '登高车',
 
 const roads = computed(() => map.roads)
 
+/** 全量路网折线（含未着色路段）：判断高亮端点是否位于路口，避免交叉处露出底图绿色 */
+const roadNetwork = computed(() =>
+  roads.value.flatMap((road) =>
+    road.geometry.kind === 'polyline'
+      ? [{ id: road.id, points: road.geometry.points, band: bandWidth(road) }]
+      : [],
+  ),
+)
+
 /** 当前视口尺寸：底图由后端按 1.4 取景输出（400×286），这里只读不写死，换版本也不怕 */
 const viewBoxValue = computed(() => {
   const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
@@ -278,9 +296,12 @@ function toneStroke(road: MapFeature): { stroke: string; width: number } | null 
   return null
 }
 
-/** 平头端点 + 半个笔宽内缩：色块正好收在路口中心线以内，不会多探出一截 */
-function strokePoints(points: [number, number][], width: number): string {
-  return trimEnds(points, width / 2)
+/**
+ * 平头端点：孤立端点收半个笔宽；接在路口/其它道路上的端点沿端段外延半个笔宽，
+ * 盖住底图圆头路带在交叉处的绿色，让高亮色块与相邻路段在路口拼合。
+ */
+function strokePoints(points: [number, number][], width: number, roadId: string): string {
+  return trimEnds(points, width / 2, { selfId: roadId, network: roadNetwork.value })
     .map((point) => point.join(','))
     .join(' ')
 }
@@ -293,7 +314,7 @@ const roadShapes = computed(() =>
       if (!stroke) return null
       return {
         id: road.id,
-        points: strokePoints(road.geometry.points, stroke.width),
+        points: strokePoints(road.geometry.points, stroke.width, road.id),
         stroke: stroke.stroke,
         width: stroke.width,
       }
@@ -412,7 +433,7 @@ const dashedViews = computed(() => {
       return {
         id,
         width,
-        points: strokePoints(road.geometry.points, width),
+        points: strokePoints(road.geometry.points, width, id),
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
@@ -428,17 +449,33 @@ const markerViews = computed(() =>
       const atM = clampMarkerM(marker, lengthM)
       const ratio = lengthM > 0 ? atM / lengthM : 0
       const [x, y] = pointAlong(road.geometry.points, ratio)
+      // 图例符号比所在道路的绿色路带略宽一点（1.2 倍：主路 4.8 / 支路 2.88 个图幅单位）：
+      // r 取半宽，模板与 PDF 里各形状都按这个外接宽度归一化绘制
+      const band = deviceMarkerWidth(road.props?.width) * unit.value
       return {
         ...marker,
         x,
         y,
-        r: 4.4 * unit.value,
+        r: band / 2,
+        // 点位命中区仍保持原来的触摸容差，符号缩小后也容易点中 / 拖动
+        hitR: 4.4 * unit.value * 2.1,
         // 选中态由页面传入：卡片正在展示哪个点，地图上就圈哪个点
         active: Boolean(props.activeMarkerId) && marker.id === props.activeMarkerId,
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item)),
 )
+
+/** 五角星点位（☆ 登高车）的 polygon points：10 个顶点，外/内半径交替 */
+function starPoints(cx: number, cy: number, outer: number, inner: number): string {
+  const pts: string[] = []
+  for (let i = 0; i < 10; i += 1) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5
+    const r = i % 2 === 0 ? outer : inner
+    pts.push(`${(cx + Math.cos(angle) * r).toFixed(2)},${(cy + Math.sin(angle) * r).toFixed(2)}`)
+  }
+  return pts.join(' ')
+}
 
 /** 点位的可拖动里程区间：默认整条路，选段页会传入当前占道范围 */
 function clampMarkerM(marker: { atM: number; minM?: number; maxM?: number }, lengthM: number): number {
@@ -481,7 +518,7 @@ const sliceViews = computed(() =>
       const width = bandWidth(road)
       return {
         key: `${slice.featureId}-${slice.startM}-${slice.endM}-${slice.color}-${index}`,
-        points: strokePoints(part, width),
+        points: strokePoints(part, width, slice.featureId),
         width,
         color: slice.color,
         dash: slice.dash,
@@ -684,19 +721,20 @@ const bubbleViews = computed<BubbleView[]>(() => {
     const more = bubble.lines.length > 1 ? ` 等${bubble.lines.length}单` : ''
     const title = `${first.unit}  ${first.occupy}  ${first.time}${more}`
     const subtitle = `${vehicles} · ${first.detail}`
-    // 宽度按实测文字定（标题 600 / 副标题 400），但不超过可视区；超宽时文字折行
+    // 宽度按实测文字定（标题普通字重 400、只有幅别/时间等加粗 700；副标题整行加粗 700），
+    // 但不超过可视区；超宽时文字折行
     const cap = Math.max(150, vw - 16)
     const chrome = BUBBLE_PAD_X * 2 + BUBBLE_BORDER * 2 + 1
     const w = Math.min(
       262,
       cap,
-      Math.max(138, Math.ceil(Math.max(bubbleTextWidth(title, 10, 600), bubbleTextWidth(subtitle, 9, 400)) + chrome)),
+      Math.max(138, Math.ceil(Math.max(bubbleTextWidth(title, 10, 400), bubbleTextWidth(subtitle, 9, 700)) + chrome)),
     )
     // 高度按「实际折出来的行数 × 行高 + 内边距 + 描边」算，和 CSS 严格对齐，文字不会被裁
     const inner = w - BUBBLE_PAD_X * 2 - BUBBLE_BORDER * 2
     const lines =
-      textLines(title, 10, inner, 600) +
-      textLines(subtitle, 9, inner, 400) +
+      textLines(title, 10, inner, 400) +
+      textLines(subtitle, 9, inner, 700) +
       (props.bubbleHint ? 1 : 0)
     const h = Math.max(
       props.bubbleHint ? 52 : 38,
@@ -764,7 +802,7 @@ const bubbleViews = computed<BubbleView[]>(() => {
 })
 
 /**
- * 信息气泡的排版常量：必须与 app.css 里 .map-bubble 的行高 / 内边距 / 描边一致。
+ * 信息气泡的排版常量：必须与 app.css 里 .map-bubble 的行高 / 内边距 / 描边（固定浅灰）一致。
  *
  * 高度是按这几个数字算出来写进 inline style 的，两边一旦对不上，
  * iOS 上（字体度量与 Android/桌面不同）就会出现最后一行被圆角裁掉一截的情况。
@@ -901,12 +939,20 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
   const dotClear = dotR + 5
 
   // 所有点位圆点的屏幕位置：气泡要避开全部点位（含自己的）
-  const dots = markerViews.value.map((marker) => ({
-    id: marker.id,
-    x: tf.x + tf.s * (padX + marker.x * k),
-    y: tf.y + tf.s * (padY + marker.y * k),
-    r: dotClear,
-  }))
+  const dots = markerViews.value.map((marker) => {
+    // 连线收到点位符号外框外缘（含白色描边与选中环），不留多余空白
+    const outline = marker.r * DEVICE_MARKER_OUTLINE_RATIO
+    const baseR = marker.r * (marker.shape === 'triangle' ? 1.05 : 1) + outline / 2
+    const ringW = Math.max(marker.r * 0.36, 0.9 * unit.value)
+    const ringR = marker.r * 1.7 + ringW / 2
+    return {
+      id: marker.id,
+      x: tf.x + tf.s * (padX + marker.x * k),
+      y: tf.y + tf.s * (padY + marker.y * k),
+      r: dotClear,
+      tipR: (marker.active ? Math.max(baseR, ringR) : baseR) * scale,
+    }
+  })
 
   // 拖拽中的点位先占位（它跟着手指跑、最容易被挤），其余保持点位顺序
   const ranked = (id: string): number => (id === focusMarkerId.value ? 1 : 0)
@@ -916,14 +962,15 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
   for (const bubble of ordered) {
     const dot = dots.find((item) => item.id === bubble.id)
     if (!dot) continue
-    // 标题 600 / 明细 400 + 等宽数字：字号、字重、数字宽度都按真实渲染量，气泡才不会比文字窄
-    const titleW = bubbleTextWidth(bubble.title, 12, 600)
-    const subW = bubbleTextWidth(bubble.subtitle, 11, 400, true)
+    // 标题基础 400（只有幅别/时间等加粗 700）、副标题整行 700 + 等宽数字：
+    // 字号、字重、数字宽度都按真实渲染量，气泡才不会比文字窄
+    const titleW = bubbleTextWidth(bubble.title, 12, 400)
+    const subW = bubbleTextWidth(bubble.subtitle, 11, 700, true)
     // 内边距 + 描边 + 1px 余量；上限是可视区宽，只有真的放不下（<320px 窄屏）才折行
     const chrome = PIN_PAD_X * 2 + PIN_BORDER * 2 + 1
     const w = Math.min(Math.ceil(Math.max(titleW, subW) + chrome), Math.max(120, vw - 8))
     const inner = w - PIN_PAD_X * 2 - PIN_BORDER * 2
-    const lines = textLines(bubble.title, 12, inner, 600) + textLines(bubble.subtitle, 11, inner, 400, true)
+    const lines = textLines(bubble.title, 12, inner, 400) + textLines(bubble.subtitle, 11, inner, 700, true)
     const marker = markerViews.value.find((item) => item.id === bubble.id)
     specs.push({
       bubble,
@@ -956,7 +1003,7 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       subtitle: spec?.bubble.subtitle ?? '',
       titleParts: bubbleParts(spec?.bubble.title ?? ''),
       subParts: bubbleParts(spec?.bubble.subtitle ?? ''),
-      color: spec?.bubble.color ?? '#0F3D91',
+      color: props.bubbleMono ? '#000000' : (spec?.bubble.color ?? '#0F3D91'),
       // 拖动中的点位气泡置顶；其余按点位顺序递增，后出的不挡住先出的
       z:
         item.id === focusMarkerId.value
@@ -1872,33 +1919,87 @@ defineExpose({ reset, getView })
             />
           </g>
 
-          <g v-for="marker in markerViews" :key="`marker-${marker.id}`">
+          <g
+            v-for="marker in markerViews"
+            :key="`marker-${marker.id}`"
+            :data-marker-shape="marker.shape || 'circle'"
+          >
             <!-- 选中态：只套一圈细环，圆点大小、命中范围和拖动都不变（不放大） -->
             <circle
               v-if="marker.active"
               class="marker-ring"
               :cx="marker.x"
               :cy="marker.y"
-              :r="marker.r * 1.5"
+              :r="marker.r * 1.7"
               fill="none"
               :stroke="marker.color"
-              :stroke-width="marker.r * 0.45"
+              :stroke-width="Math.max(marker.r * 0.36, 0.9 * unit)"
             />
             <circle
               :cx="marker.x"
               :cy="marker.y"
-              :r="marker.r * 2.1"
+              :r="marker.hitR"
               fill="transparent"
               :data-marker-id="marker.id"
               :data-marker-feature="marker.featureId"
             />
+            <!-- 点位形状：带 shape 的按车型画 □ / ○ / ◇ / △ / ☆ / ◎，不传仍是原来的圆点；外框统一加一圈白色描边线 -->
+            <rect
+              v-if="marker.shape === 'square'"
+              :x="marker.x - marker.r"
+              :y="marker.y - marker.r"
+              :width="marker.r * 2"
+              :height="marker.r * 2"
+              :rx="marker.r * 0.18"
+              :fill="marker.color"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              stroke-linejoin="round"
+            />
+            <polygon
+              v-else-if="marker.shape === 'diamond'"
+              :points="`${marker.x},${marker.y - marker.r} ${marker.x + marker.r},${marker.y} ${marker.x},${marker.y + marker.r} ${marker.x - marker.r},${marker.y}`"
+              :fill="marker.color"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              stroke-linejoin="round"
+            />
+            <polygon
+              v-else-if="marker.shape === 'triangle'"
+              :points="`${marker.x},${marker.y - marker.r * 1.05} ${marker.x + marker.r},${marker.y + marker.r * 0.83} ${marker.x - marker.r},${marker.y + marker.r * 0.83}`"
+              :fill="marker.color"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              stroke-linejoin="round"
+            />
+            <polygon
+              v-else-if="marker.shape === 'star'"
+              :points="starPoints(marker.x, marker.y, marker.r, marker.r * 0.426)"
+              :fill="marker.color"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              stroke-linejoin="round"
+            />
+            <g v-else-if="marker.shape === 'target'">
+              <circle
+                :cx="marker.x"
+                :cy="marker.y"
+                :r="marker.r"
+                :fill="marker.color"
+                stroke="#ffffff"
+                :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              />
+              <circle :cx="marker.x" :cy="marker.y" :r="marker.r * 0.596" fill="#ffffff" />
+              <circle :cx="marker.x" :cy="marker.y" :r="marker.r * 0.288" :fill="marker.color" />
+            </g>
             <circle
+              v-else
               :cx="marker.x"
               :cy="marker.y"
               :r="marker.r"
               :fill="marker.color"
-              stroke="#fff"
-              :stroke-width="marker.r * 0.42"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
               :data-marker-id="marker.id"
               :data-marker-feature="marker.featureId"
             />
@@ -1991,7 +2092,6 @@ defineExpose({ reset, getView })
             top: `${bubble.top}px`,
             width: `${bubble.w}px`,
             minHeight: `${bubble.h}px`,
-            borderColor: bubble.color,
             '--bubble': bubble.color,
           }"
         >
@@ -2009,7 +2109,7 @@ defineExpose({ reset, getView })
               :class="{ 'is-hl': part.hl }"
             >{{ part.text }}</span>
           </span>
-          <i v-if="bubble.hint" class="bubble-hint" :style="{ color: bubble.color }">
+          <i v-if="bubble.hint" class="bubble-hint">
             {{ bubble.hint }}
           </i>
         </div>
@@ -2027,7 +2127,7 @@ defineExpose({ reset, getView })
             :y1="pin.leader.y1"
             :x2="pin.leader.x2"
             :y2="pin.leader.y2"
-            :stroke="pin.color"
+            stroke="#000000"
             stroke-width="1.2"
             stroke-linecap="round"
           />
@@ -2037,6 +2137,7 @@ defineExpose({ reset, getView })
           v-for="pin in pinBubbleViews"
           :key="`pin-bubble-${pin.id}`"
           class="pin-bubble"
+          :class="{ 'is-mono': bubbleMono }"
           @pointerdown.stop
           @pointerup.stop
           @click.stop="onPinBubbleClick(pin.id)"
@@ -2045,7 +2146,6 @@ defineExpose({ reset, getView })
             top: `${pin.top}px`,
             width: `${pin.w}px`,
             minHeight: `${pin.h}px`,
-            borderColor: pin.color,
             '--pin': pin.color,
             zIndex: pin.z,
           }"

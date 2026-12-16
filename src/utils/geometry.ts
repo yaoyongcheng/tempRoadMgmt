@@ -67,25 +67,106 @@ export function polylineLength(points: [number, number][]): number {
   return total
 }
 
+/** 路网中的一条道路折线：用于判断高亮色段的端点是否落在路口/接驳点上 */
+export interface RoadNetworkLine {
+  id?: string
+  points: [number, number][]
+  /** 路带宽度（与坐标同单位）：路口判定按两路半宽之和，路带相交/相接都算接入 */
+  band?: number
+}
+
+/** 端点收口的路网上下文：判断接驳时排除当前正在绘制的路段自身 */
+export interface RoadEndContext {
+  selfId?: string
+  network?: RoadNetworkLine[]
+}
+
 /**
  * 两端各内缩 amount（与坐标同单位）后的折线。
  *
- * 描边改成平头（butt）后，色块不会再超过坐标点；再各收半个笔宽，
- * 色块正好停在路口中心线以内——路口的十字不会多出一截「红棍」，
- * 占道路段看上去才是这条路本身，而不是压在路上的细线。
+ * 描边改成平头（butt）后，色块不会再超过坐标点；孤立端点各收半个笔宽，
+ * 色块收在路带以内。
+ *
+ * 传入全量路网时，与其它道路相接/相交的端点（路口中心、T 型接驳、相邻路段接缝）
+ * 改为沿端段向外延伸半个笔宽（正好盖住底图圆头路带在路口处的绿色圆角/半圆）：
+ * 相邻路段的高亮色在交叉位置拼合，不会露出底图绿色块，绿色归属于相接路段本身。
+ * 另一侧孤立的端点仍按原逻辑内缩半个笔宽。
  */
 export function trimEnds(
   points: [number, number][],
   amount: number,
+  context?: RoadEndContext,
 ): [number, number][] {
   if (amount <= 0 || points.length < 2) return points
-  const total = polylineLength(points)
-  // 太短的碎段（不足两个笔宽）直接退化为中点，避免画出一个点或反向的线
-  if (total <= amount * 2 + 0.5) {
-    const mid = pointAlong(points, 0.5)
+  let startJoint = false
+  let endJoint = false
+  if (context?.network?.length) {
+    startJoint = joinsOtherRoad(points[0], context, amount)
+    endJoint = joinsOtherRoad(points[points.length - 1], context, amount)
+  }
+  if (!startJoint && !endJoint) {
+    const total = polylineLength(points)
+    // 太短的碎段（不足两个笔宽）直接退化为中点，避免画出一个点或反向的线
+    if (total <= amount * 2 + 0.5) {
+      const mid = pointAlong(points, 0.5)
+      return [mid, mid]
+    }
+    return sliceByMeters(points, total, amount, total - amount)
+  }
+  // 路口端点：底图绿带是圆头（round cap）且带圆角拼接，色块沿端段外延半个笔宽
+  // 才能把它盖住；延伸量正好等于路带半宽，不会越过交叉道路的远侧边线。
+  const line: [number, number][] = points.map((point) => [point[0], point[1]])
+  if (endJoint) {
+    line.push(extendPoint(points[points.length - 1], points[points.length - 2], amount))
+  }
+  if (startJoint) {
+    line.unshift(extendPoint(points[0], points[1], amount))
+  }
+  if (startJoint && endJoint) return line
+  const total = polylineLength(line)
+  const trimStart = startJoint ? 0 : amount
+  const trimEnd = endJoint ? 0 : amount
+  if (total <= trimStart + trimEnd + 0.5) {
+    const mid = pointAlong(line, 0.5)
     return [mid, mid]
   }
-  return sliceByMeters(points, total, amount, total - amount)
+  return sliceByMeters(line, total, trimStart, total - trimEnd)
+}
+
+/** 自 anchor 沿「远离 toward」方向外延 distance */
+function extendPoint(
+  anchor: [number, number],
+  toward: [number, number],
+  distance: number,
+): [number, number] {
+  const dx = anchor[0] - toward[0]
+  const dy = anchor[1] - toward[1]
+  const len = Math.hypot(dx, dy)
+  if (len < 1e-9) return [anchor[0], anchor[1]]
+  return [anchor[0] + (dx / len) * distance, anchor[1] + (dy / len) * distance]
+}
+
+/**
+ * 端点是否与路网中其它道路相接/相交：
+ * 对方知道路带宽度时按两路半宽之和（再留一点坐标舍入余量）判断——
+ * 即使色段端点停在路口外一小段（例如自定义范围从路口后 10m 起），
+ * 只要在交叉路带范围内，仍按路口端点外延拼合，不露出中间的绿色；
+ * 对方未传带宽时退回原来的固定阈值。
+ */
+function joinsOtherRoad(
+  point: [number, number],
+  context: RoadEndContext,
+  ownHalf: number,
+): boolean {
+  for (const line of context.network ?? []) {
+    if (context.selfId && line.id === context.selfId) continue
+    if (line.points.length < 2) continue
+    const otherHalf = line.band && line.band > 0 ? line.band / 2 : null
+    const threshold =
+      otherHalf != null ? ownHalf + otherHalf + 0.45 : Math.max(ownHalf, 0.6) + 0.8
+    if (distanceToPolyline(point, line.points) <= threshold) return true
+  }
+  return false
 }
 
 export function distanceToPolyline(p: [number, number], points: [number, number][]): number {

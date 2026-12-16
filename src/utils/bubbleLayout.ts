@@ -25,6 +25,8 @@ export interface BubbleDot {
   y: number
   /** 避让半径（已含视觉留白）：矩形离圆心的距离小于它就算压住 */
   r: number
+  /** 图上图例符号的实际半径（不含避让留白）：连线收止在符号外缘，不传沿用 r */
+  tipR?: number
 }
 
 export interface BubbleRect {
@@ -133,10 +135,15 @@ function segmentHitsRect(x1: number, y1: number, x2: number, y2: number, box: Bu
 }
 
 /**
- * 气泡与点位的连线端点：气泡一侧取朝向点位的那条边，点位一侧收在圆点外缘，
- * 线不会穿过圆点本身。
+ * 气泡与点位的连线端点：气泡一侧取朝向点位的那条边，
+ * 点位一侧紧贴图上图例符号外缘（tipR 是符号实际半径，+1 为圆头线帽的小间隙），
+ * 线不会穿过符号本身，也不会停在离符号很远的地方。
  */
-export function leaderOf(box: BubbleRect, dot: { x: number; y: number; r: number }, inset = 6): BubbleLeader {
+export function leaderOf(
+  box: BubbleRect,
+  dot: { x: number; y: number; r: number; tipR?: number },
+  inset = 6,
+): BubbleLeader {
   const padX = Math.min(inset, box.w / 2)
   const padY = Math.min(inset, box.h / 2)
   const insideY = dot.y >= box.y && dot.y <= box.y + box.h
@@ -152,11 +159,12 @@ export function leaderOf(box: BubbleRect, dot: { x: number; y: number; r: number
   const dx = dot.x - x1
   const dy = dot.y - y1
   const len = Math.hypot(dx, dy) || 1
+  const tip = dot.tipR ?? dot.r
   return {
     x1,
     y1,
-    x2: dot.x - (dx / len) * (dot.r + 1),
-    y2: dot.y - (dy / len) * (dot.r + 1),
+    x2: dot.x - (dx / len) * (tip + 1),
+    y2: dot.y - (dy / len) * (tip + 1),
   }
 }
 

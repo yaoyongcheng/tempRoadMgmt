@@ -35,13 +35,19 @@ const TIME_RUN = new RegExp(`${TIME_ATOM}(?:\\s*(?:–|—|-|~|～|至)?\\s*${TI
 const WIDTH_RUN = /全幅|半幅|全占|半占/g
 
 /**
+ * 实时地图倒计时：剩余占道：3 时 25 分 / 即将占道：25 分。
+ * 整段倒计时加深显示（与时间、幅别同一套高亮规则，颜色由气泡样式决定）。
+ */
+const COUNTDOWN_RUN = /(?:剩余占道|即将占道)[：:]\s*\d+\s*(?:时\s*\d+\s*)?分/g
+
+/**
  * 把一段文案切成「普通 / 高亮」两种片段。
  * 用等长的布尔掩码标记再合并，两条规则重叠时也不会互相打断。
  */
 export function bubbleParts(text: string): BubbleTextPart[] {
   if (!text) return []
   const mask = new Array<boolean>(text.length).fill(false)
-  for (const rule of [TIME_RUN, WIDTH_RUN]) {
+  for (const rule of [TIME_RUN, WIDTH_RUN, COUNTDOWN_RUN]) {
     rule.lastIndex = 0
     let match = rule.exec(text)
     while (match) {

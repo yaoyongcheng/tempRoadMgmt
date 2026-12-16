@@ -1,13 +1,20 @@
 import type { Application, MapFeature, MapLabel, OccupyType } from '@/types'
 import { SAFETY_OPTIONS } from '@/types'
 import { occupyWidthText } from './format'
-import { pointAlong } from './geometry'
+import { pointAlong, trimEnds } from './geometry'
 import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
-import { bubbleParts } from './bubbleText'
-import { bubbleHeadline, roadColorsFor, stopTimeText, stopTitle, viewSegments } from './occupyView'
+import { bubbleHeadline, roadMapColors, stopTimeText, stopTitle, viewSegments } from './occupyView'
 import { buildAppPoints } from './points'
-import { roadBandWidth } from './roadBand'
+import { liveDeviceOf } from './liveRoads'
+import { DEVICE_MARKER_OUTLINE_RATIO, deviceMarkerWidth, roadBandWidth } from './roadBand'
 import { applyPeriodText, occupySpanText } from './time'
+import {
+  deviceShapeSvg,
+  measurePinBubble,
+  paintDeviceLegendPill,
+  paintPinCallout,
+  PDF_FONT,
+} from './pdfMapStyle'
 
 /**
  * 导出「临时占道申请表」PDF（迁移自设计稿 lib/exportApplyPdf.ts）。
@@ -17,7 +24,7 @@ import { applyPeriodText, occupySpanText } from './time'
  * 这样不引入任何 PDF 依赖，离线也能导出。
  */
 
-const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif'
+const FONT = PDF_FONT
 const PAGE_W = 794
 const PAGE_MIN_H = 1123
 const MARGIN = 28
@@ -75,6 +82,8 @@ export async function exportApplyPdf(
 
 /** 地图贴图四周留白（纸张像素）：比表格线略内收，看起来不会贴边 */
 const MAP_PAD = 8
+/** 地图单元格底部给车型图例留的高度（页面详情地图下方同一份六类车型图例） */
+const MAP_LEGEND_BAND = 34
 
 /** 表单里靠内容决定的排版结果：先量一次，画的时候直接用，避免画一半再回改尺寸 */
 interface FormMetrics {
@@ -89,7 +98,9 @@ interface FormMetrics {
   safetyH: number
   notesH: number
   mapH: number
-  /** 地图单元格（去掉留白）的宽高比：贴图 viewBox 按它裁剪 */
+  /** 地图单元格底部是否画车型图例（有占道点位时与页面一致） */
+  showMapLegend: boolean
+  /** 地图单元格（去掉留白与图例带）的宽高比：贴图 viewBox 按它裁剪 */
   mapAspect: number
 }
 
@@ -113,6 +124,9 @@ function measureForm(app: Application, features: MapFeature[]): FormMetrics {
   const fixed =
     48 + 34 + 34 + reasonH + 34 + 34 + occupyH + safetyH + areaApproval.height + siteApproval.height + notesH
   const mapH = Math.max(380, PAGE_MIN_H - MARGIN * 2 - fixed)
+  // 与详情页一致：有占道点位时在地图下方展示六类车型图例
+  const showMapLegend = buildAppPoints(app, features).length > 0
+  const mapAreaH = mapH - (showMapLegend ? MAP_LEGEND_BAND : 0)
   return {
     reasonLines,
     occupyRows,
@@ -125,7 +139,8 @@ function measureForm(app: Application, features: MapFeature[]): FormMetrics {
     safetyH,
     notesH,
     mapH,
-    mapAspect: (innerW - MAP_PAD * 2) / Math.max(1, mapH - MAP_PAD * 2),
+    showMapLegend,
+    mapAspect: (innerW - MAP_PAD * 2) / Math.max(1, mapAreaH - MAP_PAD * 2),
   }
 }
 
@@ -141,7 +156,7 @@ function paintForm(
   const innerW = PAGE_W - MARGIN * 2
   const halfW = (innerW - LABEL_W * 2) / 2
   const { reasonLines, occupyRows, safetyRows, areaApproval, siteApproval, noteWrapped } = m
-  const { reasonH, occupyH, safetyH, notesH, mapH } = m
+  const { reasonH, occupyH, safetyH, notesH, mapH, showMapLegend } = m
   const pageH =
     MARGIN * 2 +
     mapH +
@@ -209,7 +224,7 @@ function paintForm(
     ],
     34,
   )
-  y = mapRow(ctx, x, y, innerW, mapH, mapImage, art, pageH)
+  y = mapRow(ctx, x, y, innerW, mapH, mapImage, art, pageH, showMapLegend)
   y = occupyInfoRow(ctx, x, y, innerW, occupyRows, occupyH)
   y = safetyRow(ctx, x, y, innerW, safetyRows, safetyH, app.safety)
   y = approvalRow(ctx, x, y, innerW, areaApproval)
@@ -295,8 +310,11 @@ function mapRow(
   image: HTMLImageElement | null,
   art: MapArt,
   pageH: number,
+  showLegend: boolean,
 ): number {
   strokeCell(ctx, x, y, w, h)
+  const legendBand = showLegend ? MAP_LEGEND_BAND : 0
+  const mapAreaH = h - legendBand
   ctx.save()
   ctx.beginPath()
   ctx.rect(x + 1, y + 1, w - 2, h - 2)
@@ -305,23 +323,26 @@ function mapRow(
   ctx.fillRect(x, y, w, h)
   let rect: { x: number; y: number; w: number; h: number } | null = null
   if (image && image.width > 0 && image.height > 0) {
-    // 贴图的取景框已按单元格宽高比裁好，这里等比铺满即可（两侧不会再有空白）
-    const scale = Math.min((w - MAP_PAD * 2) / image.width, (h - MAP_PAD * 2) / image.height)
+    // 贴图的取景框已按「地图区」宽高比裁好，这里等比铺满地图区，底部留图例带
+    const scale = Math.min((w - MAP_PAD * 2) / image.width, (mapAreaH - MAP_PAD * 2) / image.height)
     const dw = image.width * scale
     const dh = image.height * scale
-    rect = { x: x + (w - dw) / 2, y: y + (h - dh) / 2, w: dw, h: dh }
+    rect = { x: x + (w - dw) / 2, y: y + (mapAreaH - dh) / 2, w: dw, h: dh }
     ctx.drawImage(image, rect.x, rect.y, dw, dh)
   } else {
     ctx.fillStyle = '#5c6b80'
     ctx.font = `500 14px ${FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('平面图未能生成', x + w / 2, y + h / 2)
+    ctx.fillText('平面图未能生成', x + w / 2, y + mapAreaH / 2)
     ctx.textAlign = 'left'
   }
   ctx.restore()
-  // 气泡画在地图单元格之外（不跟随 clip），只受纸张边界约束
-  if (rect) paintCallouts(ctx, art, rect, { x, y, w, h }, pageH)
+  // 气泡画在地图单元格内（不跟随 clip），只受地图区边界（含图例带避让）与纸张边界约束
+  if (rect) paintCallouts(ctx, art, rect, { x, y, w, h: mapAreaH }, pageH)
+  if (showLegend) {
+    paintDeviceLegendPill(ctx, x + w / 2, y + mapAreaH + legendBand / 2, 1, w - 16)
+  }
   return y + h
 }
 
@@ -693,6 +714,8 @@ interface PdfDot {
   color: string
   title: string
   detail: string
+  /** 点位图例符号的实际外缘半径（含白色外框描边，底图 viewBox 单位）：连线收止到符号外缘 */
+  r: number
 }
 
 /** 地图这一块的全部产物：贴图 SVG + 点位 + 图幅范围 + 底图注记占位 */
@@ -703,23 +726,44 @@ interface MapArt {
   obstacles: BubbleRect[]
 }
 
+/**
+ * 地图贴图里的点位符号：与页面点位同一套车型形状（□ ○ ◇ △ ☆ ◎）与图例色。
+ * 与页面点位一致：符号外只加一圈白色描边线（不加白色底圈），形状与颜色为车型图例款。
+ * 具体形状定义与总图 PDF / 页面图例共用 pdfMapStyle.deviceShapeSvg。
+ */
+
 function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, showUnit: boolean): MapArt {
   const inner = source.baseContent.replace(/^[\s\S]*?<svg[^>]*>/i, '').replace(/<\/svg>\s*$/i, '')
   const roads = source.features.filter(
     (feature): feature is MapFeature & { geometry: { kind: 'polyline'; points: [number, number][]; lengthM: number } } =>
       feature.type === 'ROAD' && feature.geometry.kind === 'polyline',
   )
-  const colors = roadColorsFor(app.segments)
+  // 与页面详情地图一致：只给有点位的占道路段着色，按幅别取实时地图「仅显示道路」图例色
+  // （全幅红 / 半幅黄）；未占道路段不叠加，保留底图原本的绿色。
+  // 全量路网：判断高亮端点是否接在路口，交叉处不留底图绿色缝
+  const network = roads.map((road) => ({
+    id: road.id,
+    points: road.geometry.points,
+    band: roadBandWidth(road.props?.width),
+  }))
+  const colors = roadMapColors(app.segments)
   const selected = new Set(app.segments.map((seg) => seg.featureId))
-  // 高亮线宽 = 底图绿带的完整宽度（主路 4 / 支路 2.4 个图幅单位）。
-  // 之前这里写死 9，比绿道宽一倍多，导出后整条路连同两侧底图注记一起被糊掉。
+  // 高亮线宽 = 底图绿带的完整宽度（主路 4 / 支路 2.4 个图幅单位）；
+  // 与页面详情地图（以及历史审批详情）一致：整条占道路段着色（不按 CUSTOM 子区间截断）。
+  // 端点平头（butt）；孤立端点内缩半个笔宽，路口/接驳端点外延半个笔宽盖住底图圆头绿带、
+  // 与相邻路段在交叉处拼合。
   const hot = roads
     .filter((road) => selected.has(road.id))
-    .map(
-      (road) =>
-        `<polyline points="${road.geometry.points.map((point) => point.join(',')).join(' ')}" fill="none"` +
-        ` stroke="${colors[road.id] || '#2457D6'}" stroke-width="${roadBandWidth(road.props?.width)}" stroke-linecap="round"/>`,
-    )
+    .map((road) => {
+      const width = roadBandWidth(road.props?.width)
+      const points = trimEnds(road.geometry.points, width / 2, { selfId: road.id, network })
+        .map((point) => point.join(','))
+        .join(' ')
+      return (
+        `<polyline points="${points}" fill="none"` +
+        ` stroke="${colors[road.id]}" stroke-width="${width}" stroke-linecap="butt"/>`
+      )
+    })
     .join('')
 
   const points = buildAppPoints(app, source.features)
@@ -731,11 +775,14 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, sho
     const atM = point.atM ?? 0
     const ratio = Math.min(1, Math.max(0, atM / road.geometry.lengthM))
     const [cx, cy] = pointAlong(road.geometry.points, ratio)
+    const device = liveDeviceOf(point.vehicle?.type)
+    const symbolR = deviceMarkerWidth(road.props?.width) / 2
     dots.push({
       id: point.id,
       x: cx,
       y: cy,
-      color: point.color,
+      // 引线统一黑色（点位色用于符号）；符号用 liveDeviceOf 的车型形状与颜色
+      color: point.color || device.color,
       // 标题首段固定是「申请单位」，与页面上的气泡（详情 / 总图 / 实时地图）同一口径；
       // 劳务端的导出不带单位（只看自己提交的单），只留「车型 · N 辆 · 幅别」
       title: showUnit
@@ -748,12 +795,13 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, sho
         : point.vehicle
           ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
           : '路段占道',
+      // 符号外缘：含白色外框描边（三角顶点略高 1.05 倍），连线贴到外框外缘
+      r: symbolR * ((device.shape === 'triangle' ? 1.05 : 1) + DEVICE_MARKER_OUTLINE_RATIO / 2),
       detail: point.range,
     })
-    dotSvg.push(
-      `<circle cx="${cx}" cy="${cy}" r="8" fill="#fff"/>` +
-        `<circle cx="${cx}" cy="${cy}" r="6" fill="${point.color}" stroke="#fff" stroke-width="1.5"/>`,
-    )
+    // 点位符号与页面图例 / 实时地图一致：按车型画 □ ○ ◇ △ ☆ ◎，颜色取车型图例色，
+    // 大小比这条路绿色路带略宽一点（1.2 倍：主路 4.8 / 支路 2.88 个图幅单位），外加白色描边线
+    dotSvg.push(deviceShapeSvg(device.shape, device.color, cx, cy, symbolR))
   }
 
   const full = parseBounds(source.viewBox)
@@ -822,12 +870,10 @@ function cropViewBox(
 }
 
 /**
- * 地图气泡：画在**纸张坐标系**里，因此可以越出地图图幅（单元格内留白、页边距），
- * 但先按纸张裁切，任何气泡都不会被纸边切掉。
- *
- * 字号、内边距固定按纸张像素给（标题 12 / 明细 11 / 行高 16.5），**不随地图缩放放大**：
- * 取景框按占道范围收紧后地图放大了三成多，如果气泡跟着放大，就会把平面图整块盖住。
- * 圆点的避让半径仍按图幅单位换算（它是画在图上的几何量）。位置策略交给共享的 bubbleLayout。
+ * 地图气泡：画在**纸张坐标系**里，与页面详情地图的 .pin-bubble 完全同一套样式
+ * （浅灰外框 1.4 / 圆角 6 / 白底轻阴影 / 文字全黑：标题 12 常规 400 + 高亮 700，
+ * 副标题 11 整行 700 / 行高 17 / 最小高 46 / 引线 1.2 圆头黑色且贴到图例符号外缘），
+ * 位置统一交给共享的 bubbleLayout。纸张边界兜底裁切，任何气泡都不会被纸边切掉。
  */
 function paintCallouts(
   ctx: CanvasRenderingContext2D,
@@ -847,28 +893,17 @@ function paintCallouts(
     y: rect.y + (dot.y - vb.minY) * k,
     // 避让半径 9 个图幅单位：圆点外环 8 + 一圈呼吸量，比圆点本身大一点即可
     r: 9 * k,
+    tipR: dot.r * k,
   }))
 
-  const titlePx = 12
-  const bodyPx = 10.5
-  const linePx = 16
-  const topPx = 15
-  const padX = 7
-  const padY = 6
-  const radius = 5
-
   const specs: BubbleSpec[] = art.dots.map((dot, index) => {
-    // 都按 700 量：高亮段是粗体，按粗体量才不会让气泡比文字窄
-    ctx.font = `700 ${titlePx}px ${FONT}`
-    const titleW = ctx.measureText(dot.title).width
-    ctx.font = `700 ${bodyPx}px ${FONT}`
-    const detailW = dot.detail ? ctx.measureText(dot.detail).width : 0
+    const size = measurePinBubble(ctx, dot.title, dot.detail, 1)
     return {
       id: dot.id,
       x: dots[index].x,
       y: dots[index].y,
-      w: Math.ceil(Math.max(titleW, detailW) + padX * 2 + 2),
-      h: topPx + (dot.detail ? linePx : 0) + padY,
+      w: size.w,
+      h: size.h,
     }
   })
   if (!specs.length) return
@@ -880,13 +915,13 @@ function paintCallouts(
     h: item.h * k,
   }))
   // 边界给的是「地图单元格」而不是「贴图本身」：贴图两侧有不等的白边，
-  // 气泡可以越出图幅挂到白边上；单元格外面是表格文字，不再占用。
+  // 气泡可以越出图幅挂到白边上；底部图例带已从 cell.h 里扣掉，气泡不会压住图例。
   // 纸张边界由下面的 clip 兜底，任何情况下都不会被纸边切掉。
   const placed = layoutBubbles(
     specs,
     dots,
     { minX: cell.x + 2, minY: cell.y + 2, maxX: cell.x + cell.w - 2, maxY: cell.y + cell.h - 2 },
-    { inset: 2, gap: 10, leaderInset: 5, obstacles },
+    { inset: 2, gap: 10, leaderInset: 6, obstacles },
   )
 
   const byId = new Map(art.dots.map((dot) => [dot.id, dot]))
@@ -895,57 +930,22 @@ function paintCallouts(
   ctx.beginPath()
   ctx.rect(1, 1, PAGE_W - 2, pageH - 2)
   ctx.clip()
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'alphabetic'
   for (const box of placed) {
     const dot = byId.get(box.id)
     if (!dot) continue
-    ctx.strokeStyle = dot.color
-    ctx.lineWidth = 1.2
-    ctx.beginPath()
-    ctx.moveTo(box.leader.x1, box.leader.y1)
-    ctx.lineTo(box.leader.x2, box.leader.y2)
-    ctx.stroke()
-
-    ctx.fillStyle = '#fff'
-    ctx.strokeStyle = dot.color
-    ctx.lineWidth = 1.2
-    roundRect(ctx, box.x, box.y, box.w, box.h, radius)
-    ctx.fill()
-    ctx.stroke()
-
-    // 与页面气泡同一套规则：正文默认深色，只有「时间」「全幅/半幅」用点位色加粗高亮
-    paintRuns(ctx, dot.title, box.x + padX, box.y + topPx, titlePx, 600, '#1c2836', dot.color)
-    if (dot.detail) {
-      paintRuns(ctx, dot.detail, box.x + padX, box.y + topPx + linePx, bodyPx, 400, '#3d4d66', dot.color)
-    }
+    paintPinCallout(ctx, {
+      x: box.x,
+      y: box.y,
+      w: box.w,
+      h: box.h,
+      markerColor: dot.color,
+      title: dot.title,
+      subtitle: dot.detail,
+      ui: 1,
+      leader: box.leader,
+    })
   }
   ctx.restore()
-}
-
-/**
- * 按高亮片段逐段绘制一行文字。
- *
- * 高亮段与普通段的字号相同、字重与颜色不同，所以不能整行一次 fillText：
- * 逐段量宽、逐段推进游标，保证换了字重之后后面几段的位置依然对得上。
- */
-function paintRuns(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  size: number,
-  baseWeight: number,
-  baseColor: string,
-  hlColor: string,
-): void {
-  let cursor = x
-  for (const part of bubbleParts(text)) {
-    ctx.font = `${part.hl ? 700 : baseWeight} ${size}px ${FONT}`
-    ctx.fillStyle = part.hl ? hlColor : baseColor
-    ctx.fillText(part.text, cursor, y)
-    cursor += ctx.measureText(part.text).width
-  }
 }
 
 function parseBounds(viewBox: string): { minX: number; minY: number; maxX: number; maxY: number } {

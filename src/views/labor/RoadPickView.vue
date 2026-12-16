@@ -2,7 +2,6 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormValue, RoadStop, VehicleType } from '@/types'
-import { DEVICE_COLORS } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
@@ -11,7 +10,8 @@ import { useUiStore } from '@/stores/ui'
 import { useMapSheet } from '@/composables/useMapSheet'
 import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } from '@/utils/form'
 import { roadLengthM } from '@/utils/format'
-import { roadPaletteColor, stopTitle } from '@/utils/occupyView'
+import { occupyRoadColor, roadPaletteColor, stopTitle } from '@/utils/occupyView'
+import { liveDeviceOf } from '@/utils/liveRoads'
 import {
   defaultOpenStop,
   firstOpenShift,
@@ -32,6 +32,7 @@ import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import CountStepper from '@/components/form/CountStepper.vue'
 import TimeWheelPicker from '@/components/ui/TimeWheelPicker.vue'
+import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
 
 /**
  * 选择占道位置（劳务端 / 管理端编辑本单）
@@ -238,34 +239,57 @@ function colorOf(featureId: string): string {
   return roadPaletteColor(Math.max(0, index))
 }
 
-/** 路段按占道方式着色：全幅红、半幅黄，与列表页口径一致 */
+/**
+ * 路段当前占道幅别：同一路段有多台车时只要有一台全幅就按全幅算，
+ * 否则为半幅；没有车辆行时退回路段自身记录的幅别。
+ */
+function occupyToneOf(seg: FormValue['segments'][number]): 'FULL' | 'HALF' {
+  const stops = seg.stops ?? []
+  if (stops.some((stop) => stop.occupyType === 'FULL')) return 'FULL'
+  if (stops.length) return 'HALF'
+  return seg.occupyType === 'FULL' ? 'FULL' : 'HALF'
+}
+
+/**
+ * 地图上已打点路段的颜色：随路段上车辆的「全幅 / 半幅」动态变化，
+ * 色值直接取实时地图「仅显示道路」图例口径（全幅红 #E23B3B / 半幅黄 #F0B429）。
+ * 与审批详情地图保持同一路段口径：选中的占道路段整条高亮，不按 CUSTOM 子区间截断
+ * （否则详情显示整条路、点「占道位置」进来地图却只剩中间一段）。
+ */
 const slices = computed(() =>
   form.value.segments.map((seg) => {
     const feature = map.feature(seg.featureId)
     return {
       featureId: seg.featureId,
-      startM: seg.startM,
-      endM: seg.endM || (feature ? roadLengthM(feature) : 0),
-      color: colorOf(seg.featureId),
+      startM: 0,
+      endM: feature ? roadLengthM(feature) : seg.endM,
+      color: occupyRoadColor(occupyToneOf(seg)),
     }
   }),
 )
 
-/** 车辆点位：锁定在自己所属路段的占道范围内，越界的存量数据也夹回范围内 */
+/**
+ * 车辆点位：按车型画形状（与实时地图一致）。
+ * 可拖动范围 = 地图上高亮的整条占道路段（红色路段），不再被 CUSTOM 子区间截短。
+ */
 const markers = computed(() =>
   form.value.segments.flatMap((seg) => {
     const feature = map.feature(seg.featureId)
     const length = feature ? roadLengthM(feature) : seg.endM
-    const lo = Math.max(0, seg.startM)
-    const hi = Math.max(lo, seg.endM > 0 ? seg.endM : length)
-    return (seg.stops ?? []).map((stop) => ({
-      id: stop.id,
-      featureId: seg.featureId,
-      atM: Math.min(Math.max(stop.atM, lo), hi),
-      minM: lo,
-      maxM: hi,
-      color: DEVICE_COLORS[stop.type] || '#6B7785',
-    }))
+    const lo = 0
+    const hi = Math.max(0, length)
+    return (seg.stops ?? []).map((stop) => {
+      const device = liveDeviceOf(stop.type)
+      return {
+        id: stop.id,
+        featureId: seg.featureId,
+        atM: Math.min(Math.max(stop.atM, lo), hi),
+        minM: lo,
+        maxM: hi,
+        color: device.color,
+        shape: device.shape,
+      }
+    })
   }),
 )
 
@@ -462,11 +486,16 @@ const pointBubbles = computed(() =>
   form.value.segments.flatMap((seg) =>
     (seg.stops ?? []).map((stop) => ({
       id: stop.id,
-      color: DEVICE_COLORS[stop.type] || '#6B7785',
+      color: liveDeviceOf(stop.type).color,
       title: stopTitle(stop),
       subtitle: windowRangeText(timeWindow.value, stop.startTime, stop.endTime),
     })),
   ),
+)
+
+/** 图例：六类车型各用自己的形状与颜色（□ 汽车吊 / ○ 天泵 / ◇ 随车吊 / △ 地泵 / ☆ 登高车 / ◎ 其他） */
+const vehicleLegend = computed(() =>
+  meta.data.vehicleTypes.map((name) => ({ name, ...liveDeviceOf(name) })),
 )
 
 /**
@@ -597,8 +626,9 @@ function addStop(featureId: string): void {
   if (!seg) return
   const feature = map.feature(featureId)
   const length = feature ? roadLengthM(feature) : seg.endM
-  const lo = Math.max(0, seg.startM)
-  const hi = Math.max(lo, seg.endM > 0 ? seg.endM : length)
+  // 新车辆默认落在整条占道路段的中段点位（与地图高亮的红色路段同范围）
+  const lo = 0
+  const hi = Math.max(0, length)
   const stops = seg.stops ?? []
   const type = feature?.props.allowHalf === false ? 'FULL' : 'HALF'
   const slot = defaultSlot()
@@ -606,7 +636,6 @@ function addStop(featureId: string): void {
     ui.toast('当前周期已经没有可选的占道时间')
     return
   }
-  // 新车辆落在当前占道范围的中段点位，不越出这段路
   const stop = newRoadStop(hi - lo, stops.length, slot.startTime, slot.endTime, type)
   stop.atM = Math.round(lo + stop.atM)
   updateSegment(featureId, [...stops, stop])
@@ -722,10 +751,10 @@ function leaveToBack(): void {
           @marker-move="onMarkerMove"
           @marker-pick="focusStop"
         />
-        <div class="vehicle-legend map-legend">
-          <span v-for="name in meta.data.vehicleTypes" :key="name">
-            <i :style="{ background: DEVICE_COLORS[name] || '#6B7785' }" />
-            {{ name }}
+        <div class="vehicle-legend map-legend device-legend">
+          <span v-for="item in vehicleLegend" :key="item.name">
+            <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+            {{ item.name }}
           </span>
         </div>
       </div>
@@ -794,7 +823,11 @@ function leaveToBack(): void {
               :class="['stop-row', { 'is-active': stop.id === activeStopId }]"
             >
               <div class="stop-row-hd">
-                <i :style="{ background: DEVICE_COLORS[stop.type] || '#6B7785' }" />
+                <DeviceShapeGlyph
+                  class="stop-type-shape"
+                  :shape="liveDeviceOf(stop.type).shape"
+                  :color="liveDeviceOf(stop.type).color"
+                />
                 <b>车辆 {{ index + 1 }}</b>
                 <span v-if="stop.id === activeStopId" class="stop-now">当前</span>
                 <button type="button" @click="removeStop(seg.featureId, stop.id)">删除</button>

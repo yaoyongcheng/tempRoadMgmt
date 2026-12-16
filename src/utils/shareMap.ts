@@ -1,16 +1,31 @@
 import { ROAD_HEX } from '@/types'
 import { jpegToPdf, deliverPdf } from './exportApplyPdf'
-import { pointAlong } from './geometry'
+import { pointAlong, trimEnds } from './geometry'
+import { DEVICE_MARKER_OUTLINE_RATIO, DEVICE_MARKER_SCALE } from './roadBand'
+import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
+import type { LiveShape } from './liveRoads'
+import {
+  deviceShapeSvg,
+  layoutDeviceLegend,
+  measurePinBubble,
+  paintDeviceLegendItems,
+  paintPinCallout,
+  PDF_FONT,
+} from './pdfMapStyle'
 
 /**
  * 占道总图导出 PDF（版式对齐设计稿 lib/shareMap.ts）。
  *
  * 一张 A4 竖版：标题 +「单位 / 联系人 / 申请时间」表格 + 厂区总图 + 图例。
  * 总图上按当前筛选画路段底色、点位上贴气泡标注（单位、车辆、占道时间），
- * 与页面看到的着色、气泡同一份数据，导出的纸面件和屏幕不会对不上。
+ * 与页面看到的着色、气泡、点位形状是同一份数据与同一套样式：
+ *   - 路段只给 full / half / conflict 上色（不占道的路保留底图原本绿色）；
+ *   - 点位按车型画 □ ○ ◇ △ ☆ ◎ 并用车型图例色；
+ *   - 气泡沿用页面 .pin-bubble 样式（浅灰外框、白底、黑色文字、标题 400/700、副标题 700）；
+ *   - 图例跟随当前筛选档：全部占道 / 冲突占道为六类车型，仅显示道路为全幅 / 半幅 / 不占道。
  */
 
-const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif'
+const FONT = PDF_FONT
 
 export interface OverviewRoad {
   /** 路段要素 id：气泡按它找里程基准 */
@@ -27,13 +42,17 @@ export interface OverviewMarker {
   featureId: string
   atM: number
   color: string
+  /** 点位形状：按车型画 □ ○ ◇ △ ☆ ◎（与页面点位一致） */
+  shape?: LiveShape
 }
 
 export interface OverviewNote {
   id: string
   title: string
-  detail: string
+  subtitle: string
 }
+
+export type OverviewLegendMode = 'device' | 'roads'
 
 export interface OverviewPdfInput {
   /** 申请时段文案：12月12日 18:00 至 12月13日 18:00 */
@@ -43,20 +62,25 @@ export interface OverviewPdfInput {
   baseSvg: string
   viewBox: string
   roads: OverviewRoad[]
+  /**
+   * 全量路网（含未着色路段）：判断高亮端点是否接在路口/其它路段上。
+   * 不传时退回只用 roads 判断；传入后交叉处不会露出底图绿色块。
+   */
+  networkRoads?: { id: string; points: [number, number][]; band?: number }[]
   /** 底图上的路名注记：气泡避让用 */
   roadLabels: { name: string; x: number; y: number; angle: number }[]
   markers: OverviewMarker[]
   notes: OverviewNote[]
+  /** 图例样式：全部占道 / 冲突占道 → 六类车型；仅显示道路 → 全幅 / 半幅 / 不占道 */
+  legend?: OverviewLegendMode
   /** 导出文件名（含 .pdf）；不传时按申请时段拼 */
   filename?: string
 }
 
 export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'shared' | 'saved' | 'cancelled'> {
   const view = parseViewBox(input.viewBox)
-  const mapSvg = buildMapSvg(input, view)
-  const mapImage = await loadSvg(mapSvg)
 
-  // 按设计稿固定 A4 竖版：地图按真实宽高比居中贴进表格，宁可上下留白也不拉伸/裁切
+  // 按设计稿固定 A4 竖版：地图按真实宽高比居中贴进单元格，宁可上下留白也不拉伸/裁切
   const width = 1240
   const height = Math.round((width * 297) / 210)
   const pad = 32
@@ -66,6 +90,25 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
   const legendH = 44
   const tableY = 64
   const mapH = height - tableY - rowH * 2 - legendH - pad
+
+  // 地图贴放位置先算出来：气泡按同一套坐标换算到画布像素
+  const mapY = tableY + rowH * 2
+  const mapW = tableW - 2
+  const mapBoxH = mapH - 2
+  const mapAspect = view.h / view.w
+  const drawW = mapBoxH / mapW > mapAspect ? mapW : mapBoxH / mapAspect
+  const drawH = drawW * mapAspect
+  const mapRect = {
+    x: tableX + 1 + (mapW - drawW) / 2,
+    y: mapY + 1 + (mapBoxH - drawH) / 2,
+    w: drawW,
+    h: drawH,
+  }
+  // 画布宽 1240 对应 A4 横向 ≈ 794 逻辑像素；气泡 / 图例按页面 CSS 尺寸 × ui 统一等比放大
+  const ui = width / 794
+
+  const mapSvg = buildMapSvg(input, view)
+  const mapImage = await loadSvg(mapSvg)
 
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -109,16 +152,12 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
   cell(ctx, tableX, tableY + rowH, labelW, rowH, '申请时间', true)
   cell(ctx, tableX + labelW, tableY + rowH, tableW - labelW, rowH, input.period)
 
-  // 地图按 viewBox 的真实宽高比贴进单元格，居中留白，不拉伸
-  const mapY = tableY + rowH * 2
-  const mapW = tableW - 2
-  const mapBoxH = mapH - 2
-  const mapAspect = view.h / view.w
-  const drawW = mapBoxH / mapW > mapAspect ? mapW : mapBoxH / mapAspect
-  const drawH = drawW * mapAspect
-  ctx.drawImage(mapImage, tableX + 1 + (mapW - drawW) / 2, mapY + 1 + (mapBoxH - drawH) / 2, drawW, drawH)
+  // 地图按 viewBox 的真实宽高比贴进单元格，不拉伸
+  ctx.drawImage(mapImage, mapRect.x, mapRect.y, mapRect.w, mapRect.h)
+  // 点位气泡：与页面总图同一套样式与文案，按布局算法避开点位、气泡与底图注记
+  paintCallouts(ctx, input, view, mapRect, ui)
   cell(ctx, tableX, mapY + mapH, labelW, legendH, '图例', true)
-  drawLegend(ctx, tableX + labelW, mapY + mapH, tableW - labelW, legendH)
+  drawLegend(ctx, tableX + labelW, mapY + mapH, tableW - labelW, legendH, input.legend ?? 'device', ui)
 
   const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92))
   const blob = jpegToPdf(jpeg, canvas.width, canvas.height)
@@ -130,78 +169,43 @@ function buildMapSvg(input: OverviewPdfInput, view: { x: number; y: number; w: n
   const inner = input.baseSvg
     .replace(/^[\s\S]*?<svg[^>]*>/i, '')
     .replace(/<\/svg>\s*$/i, '')
+  const network = input.networkRoads?.length ? input.networkRoads : input.roads
   const roads = input.roads
-    .map(
-      (road) =>
-        `<polyline points="${road.points.map((point) => point.join(',')).join(' ')}" fill="none" stroke="${road.color}" stroke-width="${road.band}" stroke-linecap="round" stroke-linejoin="round" />`,
-    )
+    .map((road) => {
+      // 与 SiteMapView 一致：线宽 = 绿带宽度，端点平头；孤立端点内缩半个笔宽，
+      // 路口/接驳端点外延半个笔宽盖住底图圆头绿带，在交叉位置拼合、不露底图绿色。
+      const points = trimEnds(road.points, road.band / 2, { selfId: road.id, network })
+        .map((point) => point.join(','))
+        .join(' ')
+      return `<polyline points="${points}" fill="none" stroke="${road.color}" stroke-width="${road.band}" stroke-linecap="butt"/>`
+    })
     .join('')
   const place = (marker: { featureId: string; atM: number }) => {
     const road = input.roads.find((item) => item.id === marker.featureId)
     if (!road || road.lengthM <= 0) return null
     const t = Math.min(1, Math.max(0, marker.atM / road.lengthM))
-    return { xy: pointAlong(road.points, t) }
+    return { xy: pointAlong(road.points, t), road }
   }
-  const callouts = input.notes.length
-    ? layoutCallouts(input.markers, input.notes, place, view, obstaclesOf(input))
-    : []
   const dots = input.markers
     .map((marker) => {
       const placed = place(marker)
       if (!placed) return ''
       const [cx, cy] = placed.xy
-      return `<circle cx="${cx}" cy="${cy}" r="6" fill="#fff"/><circle cx="${cx}" cy="${cy}" r="4.2" fill="${marker.color}" stroke="#fff" stroke-width="1"/>`
+      // 与页面点位同一套车型形状与图例色；尺寸 = 路带宽 × 1.2（符号半宽）
+      const r = ((placed.road.band ?? 4) * DEVICE_MARKER_SCALE) / 2
+      return deviceShapeSvg(marker.shape ?? 'circle', marker.color, cx, cy, r)
     })
     .join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(view.w * 4)}" height="${Math.round(view.h * 4)}" viewBox="${view.x} ${view.y} ${view.w} ${view.h}">${inner}${roads}${dots}${calloutsToSvg(callouts)}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(view.w * 4)}" height="${Math.round(view.h * 4)}" viewBox="${view.x} ${view.y} ${view.w} ${view.h}">${inner}${roads}${dots}</svg>`
 }
 
-/* ------------------------------ 气泡标注排版 ------------------------------ */
+/* ------------------------------ 气泡标注（画布像素） ------------------------------ */
 
-interface CalloutBox {
-  lines: string[]
-  color: string
-  mx: number
-  my: number
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
-/** A4 打印用的小字，气泡才能在总图上分开排 */
-const PRINT = { title: 8, body: 7, step: 10, textTop: 10, padX: 3 }
-
-function labelWidth(text: string, size: number): number {
-  let width = 0
-  for (const ch of text) width += ch.charCodeAt(0) > 255 ? size * 1.08 : size * 0.68
-  return width
-}
-
-function calloutSize(lines: string[]): { w: number; h: number } {
-  const w = Math.ceil(
-    Math.max(...lines.map((line, index) => labelWidth(line, index === 0 ? PRINT.title : PRINT.body))) +
-      PRINT.padX * 2,
-  )
-  const h = PRINT.textTop + (lines.length - 1) * PRINT.step + 4
-  return { w, h }
-}
-
-function lineY(index: number): number {
-  return PRINT.textTop + index * PRINT.step
-}
-
-function overlapArea(
-  a: { x: number; y: number; w: number; h: number },
-  b: { x: number; y: number; w: number; h: number },
-): number {
-  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
-  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
-  return w > 0 && h > 0 ? w * h : 0
-}
-
-/** 底图注记占位框：只用于给气泡位置打分，压到路名会扣分 */
-function obstaclesOf(input: OverviewPdfInput): { x: number; y: number; w: number; h: number }[] {
+/**
+ * 底图注记占位框：只用于给气泡位置打分，压到路名会扣分。
+ * 坐标是 viewBox 单位，画气泡前统一换算成画布像素。
+ */
+function obstaclesOf(input: OverviewPdfInput): BubbleRect[] {
   return input.roadLabels.map((label) => {
     const len = label.name.length * 10 + 8
     const vertical = Math.abs(label.angle) > 45 && Math.abs(label.angle) < 135
@@ -211,172 +215,159 @@ function obstaclesOf(input: OverviewPdfInput): { x: number; y: number; w: number
   })
 }
 
-function layoutCallouts(
-  markers: OverviewMarker[],
-  notes: OverviewNote[],
-  place: (marker: { featureId: string; atM: number }) => { xy: [number, number] } | null,
+function paintCallouts(
+  ctx: CanvasRenderingContext2D,
+  input: OverviewPdfInput,
   view: { x: number; y: number; w: number; h: number },
-  obstacles: { x: number; y: number; w: number; h: number }[],
-): CalloutBox[] {
-  const minX = view.x
-  const minY = view.y
-  const maxX = view.x + view.w
-  const maxY = view.y + view.h
-  const dotClear = 10
-  const edge = 4
-  const dots = markers.flatMap((marker) => {
-    const placed = place(marker)
-    return placed ? [{ x: placed.xy[0], y: placed.xy[1] }] : []
-  })
-  const boxes: CalloutBox[] = []
-  const textRect = (box: { x: number; y: number; w: number; h: number }) => ({
-    x: box.x + PRINT.padX,
-    y: box.y + 2,
-    w: Math.max(0, box.w - PRINT.padX * 2),
-    h: Math.max(0, box.h - 4),
-  })
-  const hitsDot = (box: { x: number; y: number; w: number; h: number }) =>
-    dots.some((dot) => {
-      const px = Math.min(box.x + box.w, Math.max(box.x, dot.x))
-      const py = Math.min(box.y + box.h, Math.max(box.y, dot.y))
-      return Math.hypot(px - dot.x, py - dot.y) < dotClear
-    })
-  const textCover = (box: { x: number; y: number; w: number; h: number }) => {
-    const mine = textRect(box)
-    return boxes.reduce((sum, other) => sum + overlapArea(mine, textRect(other)), 0)
-  }
-  const inView = (box: { x: number; y: number; w: number; h: number }) =>
-    box.x >= minX + edge && box.y >= minY + edge && box.x + box.w <= maxX - edge && box.y + box.h <= maxY - edge
-  const slack = (box: { x: number; y: number; w: number; h: number }) => {
-    let short = 0
-    for (const other of boxes) {
-      const gapX = Math.max(other.x - (box.x + box.w), box.x - (other.x + other.w))
-      const gapY = Math.max(other.y - (box.y + box.h), box.y - (other.y + other.h))
-      const clear = gapX >= 0 && gapY >= 0 ? Math.hypot(gapX, gapY) : Math.max(gapX, gapY)
-      if (clear < 8) short += 8 - clear
-    }
-    return short
-  }
-  const dotGap = (box: { x: number; y: number; w: number; h: number }) => {
-    let gap = Number.POSITIVE_INFINITY
-    for (const dot of dots) {
-      const px = Math.min(box.x + box.w, Math.max(box.x, dot.x))
-      const py = Math.min(box.y + box.h, Math.max(box.y, dot.y))
-      gap = Math.min(gap, Math.hypot(px - dot.x, py - dot.y))
-    }
-    return gap
-  }
-  const ordered = notes.slice().sort((a, b) => {
-    const ma = markers.find((item) => item.id === a.id)
-    const mb = markers.find((item) => item.id === b.id)
-    const pa = ma ? place(ma) : null
-    const pb = mb ? place(mb) : null
-    if (!pa || !pb) return 0
-    return pa.xy[1] - pb.xy[1] || pa.xy[0] - pb.xy[0]
-  })
-  for (const note of ordered) {
-    const marker = markers.find((item) => item.id === note.id)
-    if (!marker) continue
-    const placed = place(marker)
-    if (!placed) continue
-    const mx = placed.xy[0]
-    const my = placed.xy[1]
-    const lines = note.detail ? [note.title, note.detail] : [note.title]
-    const { w, h } = calloutSize(lines)
-    // 用对象包一层：闭包里给 `let best` 赋值时 TS 会按初值 null 收窄成 never
-    const pick: { best: { x: number; y: number; text: number; score: number } | null } = { best: null }
-    const consider = (x: number, y: number, avoidDots: boolean) => {
-      const box = { x: Math.round(x), y: Math.round(y), w, h }
-      if (!inView(box)) return
-      if (avoidDots && hitsDot(box)) return
-      const text = textCover(box)
-      if (pick.best && text > pick.best.text) return
-      const beside = boxes.reduce((sum, other) => sum + overlapArea(box, other), 0)
-      const cover = obstacles.reduce((sum, item) => sum + overlapArea(box, item), 0)
-      const gap = dotGap(box)
-      const dotPenalty = gap < dotClear ? (dotClear - gap) * 8 : 0
-      const score =
-        Math.hypot(box.x + w / 2 - mx, box.y + h / 2 - my) + beside * 0.01 + cover * 0.004 + dotPenalty + slack(box) * 3
-      if (!pick.best || text < pick.best.text || score < pick.best.score) {
-        pick.best = { x: box.x, y: box.y, text, score }
-      }
-    }
-    for (const y of [my - dotClear - h, my + dotClear]) {
-      for (let x = mx - w; x <= mx; x += 4) consider(x, y, true)
-    }
-    for (const x of [mx - dotClear - w, mx + dotClear]) {
-      for (let y = my - h * 2; y <= my + h; y += 4) consider(x, y, true)
-    }
-    const columns = [minX + edge, maxX - edge - w]
-    if (!pick.best || pick.best.text > 0) {
-      for (const x of columns) {
-        for (let y = minY + edge; y <= maxY - edge - h; y += 4) consider(x, y, true)
-      }
-    }
-    if (!pick.best || pick.best.text > 0) {
-      for (const x of columns) {
-        for (let y = minY + edge; y <= maxY - edge - h; y += 4) consider(x, y, false)
-      }
-    }
-    if (!pick.best || pick.best.text > 0) {
-      for (let y = minY + edge; y <= maxY - edge - h; y += 8) {
-        for (let x = minX + edge; x <= maxX - edge - w; x += 8) consider(x, y, false)
-      }
-    }
-    if (!pick.best) continue
-    boxes.push({ lines, color: marker.color, mx, my, x: pick.best.x, y: pick.best.y, w, h })
-  }
-  return boxes
-}
+  rect: { x: number; y: number; w: number; h: number },
+  ui: number,
+): void {
+  if (!input.markers.length || !input.notes.length) return
+  const scale = rect.w / Math.max(0.01, view.w)
+  const notes = new Map(input.notes.map((note) => [note.id, note]))
+  const roads = new Map(input.roads.map((road) => [road.id, road]))
 
-function calloutAnchor(mx: number, my: number, x: number, y: number, w: number, h: number): [number, number] {
-  return [Math.min(x + w, Math.max(x, mx)), Math.min(y + h, Math.max(y, my))]
-}
-
-function calloutsToSvg(boxes: CalloutBox[]): string {
-  return boxes
-    .map((box) => {
-      const anchor = calloutAnchor(box.mx, box.my, box.x, box.y, box.w, box.h)
-      const dx = anchor[0] - box.mx
-      const dy = anchor[1] - box.my
-      const dist = Math.hypot(dx, dy) || 1
-      const line = `<line x1="${box.mx + (dx / dist) * 8}" y1="${box.my + (dy / dist) * 8}" x2="${anchor[0]}" y2="${anchor[1]}" stroke="${box.color}" stroke-width="1"/>`
-      const rect = `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="4" fill="#fff" stroke="${box.color}" stroke-width="1"/>`
-      const texts = box.lines
-        .map((line, index) => {
-          const esc = xml(line)
-          return `<text x="${box.x + PRINT.padX}" y="${box.y + lineY(index)}" font-size="${index === 0 ? PRINT.title : PRINT.body}" font-weight="${index === 0 ? 700 : 400}" fill="${index === 0 ? box.color : '#3d4d66'}" font-family="Microsoft YaHei, PingFang SC, sans-serif">${esc}</text>`
-        })
-        .join('')
-      return `<g>${line}${rect}${texts}</g>`
+  const markers: {
+    id: string
+    color: string
+    x: number
+    y: number
+    tangent: [number, number]
+    /** 图例符号在纸面上的实际半径：连线贴到符号外缘 */
+    tipR: number
+  }[] = []
+  for (const marker of input.markers) {
+    if (!notes.has(marker.id)) continue
+    const road = roads.get(marker.featureId)
+    if (!road || road.lengthM <= 0) continue
+    const ratio = Math.min(1, Math.max(0, marker.atM / road.lengthM))
+    const [vx, vy] = pointAlong(road.points, ratio)
+    const x = rect.x + (vx - view.x) * scale
+    const y = rect.y + (vy - view.y) * scale
+    // 与页面 pinBubbleViews 同一套方向偏好：按点位处路段走向决定气泡走上下还是左右
+    const before = pointAlong(road.points, Math.max(0, ratio - 0.02))
+    const after = pointAlong(road.points, Math.min(1, ratio + 0.02))
+    // 符号实际外缘：车型线段半径 + 白色外框描边（三角顶点略高 1.05 倍）
+    const markerR = ((road.band ?? 4) * DEVICE_MARKER_SCALE) / 2
+    markers.push({
+      id: marker.id,
+      color: marker.color,
+      x,
+      y,
+      tangent: [after[0] - before[0], after[1] - before[1]],
+      tipR:
+        markerR *
+        ((marker.shape === 'triangle' ? 1.05 : 1) + DEVICE_MARKER_OUTLINE_RATIO / 2) *
+        scale,
     })
-    .join('')
+  }
+  if (!markers.length) return
+
+  const dots = markers.map((marker) => ({
+    id: marker.id,
+    x: marker.x,
+    y: marker.y,
+    // 与页面一致的避让半径（页面 10px @390 宽，按纸张逻辑宽度等比放大）
+    r: 10 * ui,
+    tipR: marker.tipR,
+  }))
+
+  const specs: BubbleSpec[] = markers.map((marker) => {
+    const note = notes.get(marker.id)
+    const size = measurePinBubble(ctx, note?.title ?? '', note?.subtitle ?? '', ui)
+    return {
+      id: marker.id,
+      x: marker.x,
+      y: marker.y,
+      w: Math.min(size.w, Math.max(140 * ui, rect.w - 10 * ui)),
+      h: size.h,
+      tangent: marker.tangent,
+    }
+  })
+
+  const obstacles = obstaclesOf(input).map((item) => ({
+    x: rect.x + (item.x - view.x) * scale,
+    y: rect.y + (item.y - view.y) * scale,
+    w: item.w * scale,
+    h: item.h * scale,
+  }))
+
+  const placed = layoutBubbles(
+    specs,
+    dots,
+    { minX: rect.x, minY: rect.y, maxX: rect.x + rect.w, maxY: rect.y + rect.h },
+    { inset: 5 * ui, gap: 9 * ui, leaderInset: 6 * ui, obstacles },
+  )
+  const markerById = new Map(markers.map((marker) => [marker.id, marker]))
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(rect.x, rect.y, rect.w, rect.h)
+  ctx.clip()
+  for (const box of placed) {
+    const marker = markerById.get(box.id)
+    const note = notes.get(box.id)
+    if (!marker || !note) continue
+    paintPinCallout(ctx, {
+      x: box.x,
+      y: box.y,
+      w: box.w,
+      h: box.h,
+      markerColor: marker.color,
+      title: note.title,
+      subtitle: note.subtitle,
+      ui,
+      leader: box.leader,
+    })
+  }
+  ctx.restore()
 }
 
 /* ------------------------------ 画布绘制辅助 ------------------------------ */
 
-function drawLegend(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+function drawLegend(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  mode: OverviewLegendMode,
+  ui: number,
+): void {
+  const midY = y + h / 2
+  if (mode === 'device') {
+    // 与页面「全部占道 / 冲突占道」图例一致：六类车型符号（□ ○ ◇ △ ☆ ◎）+ 名称
+    const layout = layoutDeviceLegend(ctx, ui, 16)
+    paintDeviceLegendItems(ctx, layout, x + (w - layout.width) / 2, midY)
+    return
+  }
+  // 与页面「仅显示道路」图例一致：全幅 / 半幅 / 不占道（不含占道冲突），圆点色标
   const items = [
     { color: ROAD_HEX.full, label: '全幅' },
     { color: ROAD_HEX.half, label: '半幅' },
     { color: ROAD_HEX.free, label: '不占道' },
-    { color: ROAD_HEX.conflict, label: '占道冲突' },
   ]
-  const itemW = 132
-  const start = x + (w - items.length * itemW) / 2
-  ctx.font = `500 18px ${FONT}`
+  const font = 12 * ui
+  const dot = 10 * ui
+  const gap = 4 * ui
+  const column = 22 * ui
+  ctx.save()
+  ctx.font = `500 ${font}px ${FONT}`
+  const widths = items.map((item) => ctx.measureText(item.label).width)
+  const total = items.reduce((sum, _item, index) => sum + dot + gap + widths[index], 0) + column * (items.length - 1)
+  let cursor = x + (w - total) / 2
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#1c2430'
   items.forEach((item, index) => {
-    const ix = start + index * itemW
     ctx.fillStyle = item.color
-    ctx.fillRect(ix, y + h / 2 - 7, 22, 14)
-    ctx.strokeStyle = '#222'
-    ctx.lineWidth = 1
-    ctx.strokeRect(ix, y + h / 2 - 7, 22, 14)
-    ctx.fillStyle = '#111'
-    ctx.textAlign = 'left'
-    ctx.fillText(item.label, ix + 28, y + h / 2)
+    ctx.beginPath()
+    ctx.arc(cursor + dot / 2, midY, dot / 2, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#1c2430'
+    ctx.fillText(item.label, cursor + dot + gap, midY)
+    cursor += dot + gap + widths[index] + column
   })
+  ctx.restore()
 }
 
 function cell(
@@ -407,10 +398,6 @@ function vLine(ctx: CanvasRenderingContext2D, x: number, y: number, h: number): 
   ctx.moveTo(x, y)
   ctx.lineTo(x, y + h)
   ctx.stroke()
-}
-
-function xml(value: string): string {
-  return value.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] || ch)
 }
 
 function dataUrlBytes(url: string): Uint8Array {
