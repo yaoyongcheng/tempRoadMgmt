@@ -473,6 +473,24 @@ input[type='range'] {
   overflow: hidden;
 }
 
+/*
+ * 极端窄屏 / 超密点位：地图内排不下时允许气泡落到地图范围外（整屏）。
+ * 取消裁剪并抬高层级，保证地图外的气泡文字完整可见，不被头部卡片压住。
+ */
+.chip-layer.is-overflow {
+  overflow: visible;
+  z-index: 3;
+}
+
+.map-viewport.is-bubble-overflow {
+  overflow: visible;
+  z-index: 4;
+}
+
+.overview-map.overview-stage:has(.map-viewport.is-bubble-overflow) {
+  overflow: visible;
+}
+
 .map-chip {
   position: absolute;
   display: flex;
@@ -502,7 +520,7 @@ input[type='range'] {
   border: 1.2px solid #d0d5dd;
   border-radius: 6px;
   background: #fff;
-  padding: 5px 9px;
+  padding: 4px 8px;
   overflow: visible;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -515,7 +533,7 @@ input[type='range'] {
   font-size: 10px;
   /* 申请单位 / 车辆类型 / 车辆数量不加粗 */
   font-weight: 400;
-  line-height: 13px;
+  line-height: 12px;
   /* 气泡内文字统一黑色 */
   color: #000;
   /* 宽度不够时折行（窄屏 320px），而不是溢出到边框外 */
@@ -528,7 +546,7 @@ input[type='range'] {
   font-size: 9px;
   /* 副标题里的时间等信息全部加粗 */
   font-weight: 700;
-  line-height: 13px;
+  line-height: 12px;
   /* 气泡内文字统一黑色 */
   color: #000;
   white-space: normal;
@@ -540,7 +558,7 @@ input[type='range'] {
   font-size: 9px;
   font-style: normal;
   font-weight: 700;
-  line-height: 13px;
+  line-height: 12px;
   text-align: right;
   /* 气泡内文字统一黑色 */
   color: #000;
@@ -571,10 +589,10 @@ input[type='range'] {
   gap: 0;
   /* 吃掉指针事件：气泡常显后，点气泡不应穿透到地图上又加进一条路段 */
   pointer-events: auto;
-  padding: 3px 8px;
+  padding: 1px 2px;
   /* 气泡外框统一浅灰色（不再按车型着色） */
-  border: 1.4px solid #d0d5dd;
-  border-radius: 6px;
+  border: 1.2px solid #d0d5dd;
+  border-radius: 5px;
   background: #fff;
   /* 不裁切：iOS 上圆角 + 圆角裁切会把第二行的下缘切掉 */
   overflow: visible;
@@ -590,10 +608,10 @@ input[type='range'] {
  */
 .pin-bubble .pin-bubble-title {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
   /* 申请单位 / 车辆类型 / 车辆数量不加粗 */
   font-weight: 400;
-  line-height: 17px;
+  line-height: 11px;
   color: #000;
   white-space: normal;
   overflow-wrap: break-word;
@@ -601,14 +619,60 @@ input[type='range'] {
 
 .pin-bubble .pin-bubble-sub {
   display: block;
-  font-size: 11px;
+  font-size: 10px;
   /* 副标题（时间 / 倒计时）整行加粗 */
   font-weight: 700;
-  line-height: 17px;
+  line-height: 11px;
   color: #000;
   white-space: normal;
   overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * 气泡密集时收一档字号（SiteMapView 按气泡数量加 .is-dense）：
+ * 标题 / 副标题 9px、行高 10px、内边距 1px（两行高 25px），宽约 108px 才能三列排布。
+ * 宽高必须与 SiteMapView 的 PIN_DENSE_* 常量一致，否则会裁字或多出空白。
+ */
+.pin-bubble.is-dense {
+  padding: 1px;
+  border-radius: 4px;
+}
+
+.pin-bubble.is-dense .pin-bubble-title {
+  font-size: 9px;
+  line-height: 10px;
+}
+
+.pin-bubble.is-dense .pin-bubble-sub {
+  font-size: 9px;
+  line-height: 10px;
+}
+
+/*
+ * 超窄屏（容器 ≤340px，SiteMapView 同步加 .is-compact）再收一档：
+ * 标题 / 副标题 8.5px、行高 10px、内边距与描边各 1px（两行高 24px），宽约 102px。
+ * 宽高必须与 SiteMapView 的 PIN_COMPACT_* 常量一致，否则会裁字或多出空白。
+ */
+.pin-bubble.is-compact {
+  padding: 1px;
+  border-width: 1px;
+  border-radius: 4px;
+}
+
+.pin-bubble.is-compact .pin-bubble-title {
+  font-size: 8.5px;
+  line-height: 10px;
+}
+
+.pin-bubble.is-compact .pin-bubble-sub {
+  font-size: 8.5px;
+  line-height: 10px;
+}
+
+/* 溢出到地图外的气泡只负责展示：不拦截点击，避免挡住地图上方的筛选 / 时段控件 */
+.pin-bubble.is-outside {
+  pointer-events: none;
 }
 
 /* 需要加粗显示的「其他信息」（幅别、时间、倒计时）：加粗，颜色仍为黑色 */

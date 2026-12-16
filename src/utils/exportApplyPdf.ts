@@ -1,6 +1,6 @@
 import type { Application, MapFeature, MapLabel, OccupyType } from '@/types'
 import { SAFETY_OPTIONS } from '@/types'
-import { occupyWidthText } from './format'
+import { occupyWidthText, unitAlias } from './format'
 import { pointAlong, trimEnds } from './geometry'
 import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import { bubbleHeadline, roadMapColors, stopTimeText, stopTitle, viewSegments } from './occupyView'
@@ -195,10 +195,12 @@ function paintForm(
 
   let y = MARGIN + 48
   const x = MARGIN
+  /** 地图点位气泡推迟到最后绘制：允许气泡排到地图单元格之外，且不会被后面绘制的表单行盖住 */
+  let mapCallout: { art: MapArt; rect: BubbleRect } | null = null
   // 劳务端不出现「申请单位」，首行改放联系人 + 联系电话；「占道类型」整行铺开
   y = showUnit
     ? pairRow(ctx, x, y, halfW, [
-        ['申请单位', app.applicantUnit || '未填'],
+        ['申请单位', unitAlias(app) || '未填'],
         ['联系人', app.contact || '未填'],
       ])
     : pairRow(ctx, x, y, halfW, [
@@ -224,12 +226,17 @@ function paintForm(
     ],
     34,
   )
-  y = mapRow(ctx, x, y, innerW, mapH, mapImage, art, pageH, showMapLegend)
+  const mapDrawn = mapRow(ctx, x, y, innerW, mapH, mapImage, art, showMapLegend)
+  y = mapDrawn.y
+  mapCallout = mapDrawn.callout
   y = occupyInfoRow(ctx, x, y, innerW, occupyRows, occupyH)
   y = safetyRow(ctx, x, y, innerW, safetyRows, safetyH, app.safety)
   y = approvalRow(ctx, x, y, innerW, areaApproval)
   y = approvalRow(ctx, x, y, innerW, siteApproval)
   textRow(ctx, x, y, innerW, '备注', noteWrapped, notesH, `400 11px ${FONT}`)
+  // 气泡最后画：此时表单各行、地图、图例都已落笔，气泡（含跨出地图单元格的）在最上层，
+  // 文字不会被相邻元素盖住，也不会被纸张边缘裁切
+  if (mapCallout) paintCallouts(ctx, mapCallout.art, mapCallout.rect, PAGE_W, pageH)
   return canvas
 }
 
@@ -309,9 +316,8 @@ function mapRow(
   h: number,
   image: HTMLImageElement | null,
   art: MapArt,
-  pageH: number,
   showLegend: boolean,
-): number {
+): { y: number; callout: { art: MapArt; rect: BubbleRect } | null } {
   strokeCell(ctx, x, y, w, h)
   const legendBand = showLegend ? MAP_LEGEND_BAND : 0
   const mapAreaH = h - legendBand
@@ -338,12 +344,10 @@ function mapRow(
     ctx.textAlign = 'left'
   }
   ctx.restore()
-  // 气泡画在地图单元格内（不跟随 clip），只受地图区边界（含图例带避让）与纸张边界约束
-  if (rect) paintCallouts(ctx, art, rect, { x, y, w, h: mapAreaH }, pageH)
   if (showLegend) {
     paintDeviceLegendPill(ctx, x + w / 2, y + mapAreaH + legendBand / 2, 1, w - 16)
   }
-  return y + h
+  return { y: y + h, callout: rect ? { art, rect } : null }
 }
 
 type OccupyPiece = { kind: 'text'; text: string } | { kind: 'chip'; chip: OccupyType }
@@ -787,7 +791,7 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, sho
       // 劳务端的导出不带单位（只看自己提交的单），只留「车型 · N 辆 · 幅别」
       title: showUnit
         ? bubbleHeadline(
-            app.applicantUnit,
+            unitAlias(app),
             point.vehicle
               ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
               : '路段占道',
@@ -879,7 +883,7 @@ function paintCallouts(
   ctx: CanvasRenderingContext2D,
   art: MapArt,
   rect: { x: number; y: number; w: number; h: number },
-  cell: { x: number; y: number; w: number; h: number },
+  pageW: number,
   pageH: number,
 ): void {
   const vb = art.bounds
@@ -914,22 +918,18 @@ function paintCallouts(
     w: item.w * k,
     h: item.h * k,
   }))
-  // 边界给的是「地图单元格」而不是「贴图本身」：贴图两侧有不等的白边，
-  // 气泡可以越出图幅挂到白边上；底部图例带已从 cell.h 里扣掉，气泡不会压住图例。
-  // 纸张边界由下面的 clip 兜底，任何情况下都不会被纸边切掉。
+  // 边界是整张纸（四周留 4px 安全边），不是地图单元格：
+  // 气泡允许排到地图图幅之外（纸张空白 / 页边），但完整落在纸内；
+  // 所有气泡最后绘制且不裁剪，跨出地图单元格的部分也完整可见。
   const placed = layoutBubbles(
     specs,
     dots,
-    { minX: cell.x + 2, minY: cell.y + 2, maxX: cell.x + cell.w - 2, maxY: cell.y + cell.h - 2 },
-    { inset: 2, gap: 10, leaderInset: 6, obstacles },
+    { minX: 4, minY: 4, maxX: pageW - 4, maxY: pageH - 4 },
+    { inset: 0, gap: 9, leaderInset: 6, spacing: 4, obstacles },
   )
 
   const byId = new Map(art.dots.map((dot) => [dot.id, dot]))
   ctx.save()
-  // 纸张边界：气泡再怎么外扩也不会被切掉一角
-  ctx.beginPath()
-  ctx.rect(1, 1, PAGE_W - 2, pageH - 2)
-  ctx.clip()
   for (const box of placed) {
     const dot = byId.get(box.id)
     if (!dot) continue

@@ -205,6 +205,36 @@ export function shiftRangeText(start: string, end: string, startDate?: string): 
   return `${head}–${tail}`
 }
 
+/**
+ * 气泡用紧凑时段（总图 / 详情 / 实时 / 导出 PDF 统一这一套格式）：
+ *   `{M/D 或 M/D–D} {HH:mm}–{HH:mm}`
+ * 例：
+ *   - 同日：`12/16 08:00–11:30`
+ *   - 跨天：`12/15–16 18:00–18:00`（跨月写 `12/31–1/1 18:00–18:00`）
+ * 日期一律用 `M/D`（跨天用起止日号），时间一律补足两位小时、用 `–` 连接。
+ * 辆数放在气泡第一行「车型 · N辆 · 幅别」里（见 stopTitle），副标题只放时段。
+ */
+export function compactBubbleRange(start: string, end: string, startDate?: string): string {
+  const full = shiftRangeText(start, end, startDate)
+  const matched = full.match(
+    /^(?:(\d+)月(\d+)日|(当日|次日))\s+(\d{1,2}:\d{2})–(?:(\d+)月(\d+)日\s+)?(\d{1,2}:\d{2})$/,
+  )
+  const hm = (value: string): string => {
+    const [h, m] = value.split(':')
+    return `${String(Number(h) || 0).padStart(2, '0')}:${m}`
+  }
+  if (!matched) return full
+  const [, m1, d1, dayWord, t1, m2, d2, t2] = matched
+  if (!m2) {
+    // 同一天（或没有日期时的「当日」）
+    if (!m1 || !d1) return `${dayWord} ${hm(t1)}–${hm(t2)}`
+    return `${m1}/${d1} ${hm(t1)}–${hm(t2)}`
+  }
+  // 跨天：保留月份 + 起止日号（同月不重复月份）
+  const date = m1 === m2 ? `${m1}/${d1}–${d2}` : `${m1}/${d1}–${m2}/${d2}`
+  return `${date} ${hm(t1)}–${hm(t2)}`
+}
+
 /** 起始钟点之后的第一个结束选项 */
 export function nextShiftEnd(start: string): string {
   const after = shiftOffset(start)

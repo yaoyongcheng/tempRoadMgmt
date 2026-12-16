@@ -2,7 +2,7 @@ import { ROAD_HEX } from '@/types'
 import { jpegToPdf, deliverPdf } from './exportApplyPdf'
 import { pointAlong, trimEnds } from './geometry'
 import { DEVICE_MARKER_OUTLINE_RATIO, DEVICE_MARKER_SCALE } from './roadBand'
-import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
+import { layoutBubbles, type BubbleBounds, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import type { LiveShape } from './liveRoads'
 import {
   deviceShapeSvg,
@@ -16,7 +16,7 @@ import {
 /**
  * 占道总图导出 PDF（版式对齐设计稿 lib/shareMap.ts）。
  *
- * 一张 A4 竖版：标题 +「单位 / 联系人 / 申请时间」表格 + 厂区总图 + 图例。
+ * 一张 A4 横版：标题 +「单位 / 联系人 / 申请时间」表格 + 厂区总图 + 图例。
  * 总图上按当前筛选画路段底色、点位上贴气泡标注（单位、车辆、占道时间），
  * 与页面看到的着色、气泡、点位形状是同一份数据与同一套样式：
  *   - 路段只给 full / half / conflict 上色（不占道的路保留底图原本绿色）；
@@ -80,9 +80,10 @@ export interface OverviewPdfInput {
 export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'shared' | 'saved' | 'cancelled'> {
   const view = parseViewBox(input.viewBox)
 
-  // 按设计稿固定 A4 竖版：地图按真实宽高比居中贴进单元格，宁可上下留白也不拉伸/裁切
-  const width = 1240
-  const height = Math.round((width * 297) / 210)
+  // A4 横向（宽 297mm × 高 210mm）：地图按真实宽高比居中贴进单元格，宁可左右留白也不拉伸/裁切；
+  // 画布 1754×1240 与竖版保持同一像素密度（不放大字号/气泡），只把页面转过来
+  const width = 1754
+  const height = 1240
   const pad = 32
   const tableX = pad
   const tableW = width - pad * 2
@@ -104,8 +105,9 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
     w: drawW,
     h: drawH,
   }
-  // 画布宽 1240 对应 A4 横向 ≈ 794 逻辑像素；气泡 / 图例按页面 CSS 尺寸 × ui 统一等比放大
-  const ui = width / 794
+  // 画布宽 1754 对应 A4 横向 ≈ 1123 逻辑像素；气泡 / 图例按页面 CSS 尺寸 × ui 统一等比放大
+  // （ui ≈ 1.56，与竖版 1240/794 一致，纸面字号与竖版相同）
+  const ui = width / 1123
 
   const mapSvg = buildMapSvg(input, view)
   const mapImage = await loadSvg(mapSvg)
@@ -154,10 +156,18 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
 
   // 地图按 viewBox 的真实宽高比贴进单元格，不拉伸
   ctx.drawImage(mapImage, mapRect.x, mapRect.y, mapRect.w, mapRect.h)
-  // 点位气泡：与页面总图同一套样式与文案，按布局算法避开点位、气泡与底图注记
-  paintCallouts(ctx, input, view, mapRect, ui)
   cell(ctx, tableX, mapY + mapH, labelW, legendH, '图例', true)
   drawLegend(ctx, tableX + labelW, mapY + mapH, tableW - labelW, legendH, input.legend ?? 'device', ui)
+  // 点位气泡最后画：与页面总图同一套样式与文案，按布局算法避开点位、气泡与底图注记；
+  // 允许气泡排到地图图幅之外（限定在表格的「地图单元格」内，不压表头 / 图例 / 纸边），
+  // 完整显示地图外的气泡框
+  const calloutBounds = {
+    minX: tableX + 2,
+    minY: mapY + 2,
+    maxX: tableX + tableW - 2,
+    maxY: mapY + mapH - 2,
+  }
+  paintCallouts(ctx, input, view, mapRect, ui, calloutBounds)
 
   const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92))
   const blob = jpegToPdf(jpeg, canvas.width, canvas.height)
@@ -221,6 +231,7 @@ function paintCallouts(
   view: { x: number; y: number; w: number; h: number },
   rect: { x: number; y: number; w: number; h: number },
   ui: number,
+  bounds: BubbleBounds,
 ): void {
   if (!input.markers.length || !input.notes.length) return
   const scale = rect.w / Math.max(0.01, view.w)
@@ -279,7 +290,7 @@ function paintCallouts(
       id: marker.id,
       x: marker.x,
       y: marker.y,
-      w: Math.min(size.w, Math.max(140 * ui, rect.w - 10 * ui)),
+      w: Math.min(size.w, Math.max(160 * ui, bounds.maxX - bounds.minX - 8)),
       h: size.h,
       tangent: marker.tangent,
     }
@@ -292,17 +303,17 @@ function paintCallouts(
     h: item.h * scale,
   }))
 
-  const placed = layoutBubbles(
-    specs,
-    dots,
-    { minX: rect.x, minY: rect.y, maxX: rect.x + rect.w, maxY: rect.y + rect.h },
-    { inset: 5 * ui, gap: 9 * ui, leaderInset: 6 * ui, obstacles },
-  )
+  // 边界是地图单元格（不是地图图幅）：气泡可以排到地图外的左右留白里，但不会压到
+  // 表头 / 图例，也不会被纸边裁掉；地图单元格外的区域足够空旷，密集点位也不会互相叠压
+  const placed = layoutBubbles(specs, dots, bounds, {
+    inset: 0,
+    gap: 9 * ui,
+    leaderInset: 6 * ui,
+    spacing: 4 * ui,
+    obstacles,
+  })
   const markerById = new Map(markers.map((marker) => [marker.id, marker]))
   ctx.save()
-  ctx.beginPath()
-  ctx.rect(rect.x, rect.y, rect.w, rect.h)
-  ctx.clip()
   for (const box of placed) {
     const marker = markerById.get(box.id)
     const note = notes.get(box.id)

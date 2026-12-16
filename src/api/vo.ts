@@ -190,6 +190,8 @@ export interface OverviewApplicationVO {
   id: number
   code: string
   applicantUnit: string
+  /** 单位四字别名（展示 / 导出用，不覆盖 applicantUnit 全称） */
+  unitShort: string
   contact: string
   phone: string
   purpose: string

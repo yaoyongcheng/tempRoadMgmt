@@ -1,7 +1,7 @@
 import type { AppStatus, Application, MapFeature, OccupySegment, OccupyType, VehicleLine } from '@/types'
 import { DEVICE_COLORS } from '@/types'
 import { chainage, occupyText } from './format'
-import { monthDayText, nextDateISO, parseDateTime, cycleStartOf, shiftOffset, shiftRangeText, toMinutes } from './time'
+import { monthDayText, nextDateISO, parseDateTime, cycleStartOf, shiftOffset, compactBubbleRange, toMinutes } from './time'
 
 /**
  * 申请点位：单据里「占道位置 + 车辆」构成的可用地图点位。
@@ -35,7 +35,7 @@ export interface AppPoint {
   address: string
   /** 12月9日 18:00–18:30 / 12月10日 02:00 */
   window: string
-  /** 时段（地图气泡与汇总行用）：12月9日 18:00–18:30；跨天时结束端带日期 12月9日 18:00–12月10日 02:00 */
+  /** 气泡副标题时段（与总图 / PDF 统一）：12/16 08:00–11:30；跨天 12/15–16 18:00–18:00 */
   range: string
   state: PointState
   stateText: string
@@ -102,9 +102,9 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
   const appStartAt = base
   const appEndAt = parseDateTime(app.applyEndDate || app.date, app.endTime)
   const appText = windowText(app.date, app.startTime, app.endTime, app.applyEndDate)
-  // 气泡用两端带日期的写法；周期起点按单据日期折算（旧单据 startTime 存的是开始钟点）
+  // 气泡用统一紧凑时段（M/D HH:mm–HH:mm）；周期起点按单据日期折算（旧单据 startTime 存的是开始钟点）
   const cycleStart = cycleStartOf(app) || app.date
-  const appRange = shiftRangeText(app.startTime, app.endTime, cycleStart)
+  const appRange = compactBubbleRange(app.startTime, app.endTime, cycleStart)
 
   /*
    * 车辆按路段归堆。
@@ -199,7 +199,7 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
         window.text,
         DEVICE_COLORS[line.type || ''] || '#6B7785',
         { type: line.type, count: Math.max(1, line.count || 1) },
-        shiftRangeText(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
+        compactBubbleRange(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
       )
     })
   }
@@ -223,7 +223,7 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
         window.text,
         DEVICE_COLORS[line.type || ''] || '#6B7785',
         { type: line.type, count: Math.max(1, line.count || 1) },
-        shiftRangeText(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
+        compactBubbleRange(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
       )
     })
   }

@@ -95,6 +95,14 @@ export function guessShort(unit: string): string {
 }
 
 /**
+ * 展示 / 导出统一使用申请单位的四字别名（后端持久化在 unit_short）。
+ * 老数据没有别名时退回完整名称；编辑表单仍绑定 applicantUnit 全称，不会被别名覆盖。
+ */
+export function unitAlias(app: { unitShort?: string; applicantUnit?: string } | null | undefined): string {
+  return (app?.unitShort || '').trim() || (app?.applicantUnit || '').trim()
+}
+
+/**
  * 状态提示文案。
  *
  * `approver` 只影响「已驳回」那句：申请人看到的是他要点的「一键新建」，

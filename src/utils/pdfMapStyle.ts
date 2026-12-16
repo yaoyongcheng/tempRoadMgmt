@@ -6,7 +6,7 @@ import { DEVICE_MARKER_OUTLINE_RATIO } from './roadBand'
  * 导出 PDF 里地图元素的「页面同款」样式：
  * - 点位符号（□ ○ ◇ △ ☆ ◎）与画布图例符号用同一套形状定义；
  * - 车辆点位气泡统一按页面 .pin-bubble 的样式绘制（浅灰外框、白底、黑色文字、
- *   标题基础 400 / 高亮 700、副标题整行 700、两行行高 17、圆角 6、最小高 46）；
+ *   标题基础 400 / 高亮 700、副标题整行 700、两行行高 11、圆角 5、最小高 27）；
  * - 页面尺寸是 CSS 像素，PDF 画布按 ui 系数换算（详情 PDF 逻辑宽 794 → ui = 1，
  *   总图 PDF 画布宽 1240 → ui ≈ 1.56，保证两种纸面件上的字号观感一致）。
  */
@@ -15,14 +15,14 @@ export const PDF_FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-
 
 /** 页面 .pin-bubble 的样式常量（CSS 像素），PDF 与页面共用这一份口径 */
 export const PIN_BUBBLE_CSS = {
-  titleSize: 12,
-  bodySize: 11,
-  lineHeight: 17,
-  padX: 8,
-  padY: 3,
-  border: 1.4,
-  radius: 6,
-  minHeight: 46,
+  titleSize: 11,
+  bodySize: 10,
+  lineHeight: 11,
+  padX: 2,
+  padY: 1,
+  border: 1.2,
+  radius: 5,
+  minHeight: 27,
   leaderWidth: 1.2,
   borderColor: '#D0D5DD',
   bg: '#ffffff',
@@ -146,7 +146,7 @@ export interface PinBubbleSize {
 /**
  * 车辆点位气泡尺寸：与页面 .pin-bubble 的计算一致
  *   w = ceil(max(标题宽, 副标题宽) + 左右内边距 + 左右描边 + 1)
- *   h = max(46, ceil(行数 × 17 + 上下内边距 + 上下描边))
+ *   h = max(30, ceil(行数 × 12 + 上下内边距 + 上下描边))
  */
 export function measurePinBubble(
   ctx: CanvasRenderingContext2D,
@@ -189,8 +189,8 @@ export interface PinCalloutPaint extends PinCalloutRect {
 
 /**
  * 画一个页面 .pin-bubble 同款气泡（可选带黑色引线）：
- * 浅灰外框 1.4px + 白底 + 圆角 6 + 轻阴影；标题黑色（400 普通 / 700 高亮），
- * 副标题黑色整行 700；两行行高 17，整体在最小高 46 内垂直居中。
+ * 浅灰外框 1.2px + 白底 + 圆角 5 + 轻阴影；标题黑色（400 普通 / 700 高亮），
+ * 副标题黑色整行 700；两行行高 12，整体在最小高 30 内垂直居中。
  */
 export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutPaint): void {
   const ui = args.ui ?? 1

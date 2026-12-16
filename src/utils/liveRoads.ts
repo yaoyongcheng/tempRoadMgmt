@@ -106,11 +106,11 @@ export function liveWhenText(start: string, end: string, date?: string): string 
   return text
 }
 
-/** 气泡标题：汽车吊 · 1 辆 · 全幅；没登记车辆的路段写作「路段占道 · 全幅」 */
+/** 气泡标题：汽车吊·1辆·全幅；没登记车辆的路段写作「路段占道·全幅」 */
 export function liveTitle(point: LivePointVO): string {
   const width = occupyWidthText(point.occupyType as 'FULL' | 'HALF' | '')
-  if (!point.vehicleType) return `路段占道 · ${width}`
-  return `${point.vehicleType} · ${Math.max(1, point.quantity)} 辆 · ${width}`
+  if (!point.vehicleType) return `路段占道·${width}`
+  return `${point.vehicleType}·${Math.max(1, point.quantity)}辆·${width}`
 }
 
 export function pointColor(point: LivePointVO): string {
@@ -222,8 +222,8 @@ export function liveViewOf(vo: LiveMapVO | null, now: Date = new Date()): LiveVi
     bubbles: live.map(({ point, timing }) => ({
       id: point.key,
       color: pointColor(point),
-      // 与总图 / 审批详情一致：申请单位放在第一行最前面
-      title: bubbleHeadline(point.applicantUnit || point.unitShort, liveTitle(point)),
+      // 与总图 / 审批详情一致：申请单位四字别名放在第一行最前面
+      title: bubbleHeadline(point.unitShort || point.applicantUnit, liveTitle(point)),
       subtitle: liveCountdownSubtitle(timing, now),
       upcoming: timing.phase === 'UPCOMING',
     })),

@@ -170,7 +170,7 @@ export function detectConflicts(self: Side, all: Application[]): ConflictHit[] {
         featureId: seg.featureId,
         severity: seg.occupyType === 'FULL' && otherType === 'FULL' ? 'SEVERE' : 'GENERAL',
         overlapMin: minutes,
-        otherUnit: other.applicantUnit ?? '',
+        otherUnit: other.unitShort || other.applicantUnit || '',
         otherPurpose: other.purpose ?? '',
         otherTime: occupyText(candidate, seg.featureId),
         otherType: otherType === 'FULL' ? '全占' : '半占',

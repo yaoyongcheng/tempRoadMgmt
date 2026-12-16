@@ -13,20 +13,20 @@ import { fetchOverview } from '@/api/service'
 import type { OverviewApplicationVO, OverviewVO } from '@/api/vo'
 import {
   addDays,
+  compactBubbleRange,
   earliestShiftDate,
   isCurrentShift,
   nextDateISO,
   offsetOf,
   parseISODate,
   shiftCycleWindow,
-  shiftRangeText,
   shiftWindowText,
   todayISO,
   toISODate,
 } from '@/utils/time'
 import { bubbleHeadline, stopTitle } from '@/utils/occupyView'
 import { LIVE_DEVICE_LEGEND, liveDeviceOf, type LiveShape } from '@/utils/liveRoads'
-import { occupyWidthText } from '@/utils/format'
+import { occupyWidthText, unitAlias } from '@/utils/format'
 import { exportOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
 import { roadBandWidth } from '@/utils/roadBand'
 import AppShell from '@/components/shell/AppShell.vue'
@@ -142,6 +142,30 @@ function pickShift(value?: string): ShiftId {
 }
 
 const mapRef = ref<{ getView?: () => MapViewState } | null>(null)
+
+/**
+ * 底部图例的实际高度（含离底边的 8px 间距）。
+ * 地图气泡排版按它把底部让出来：图例不再压住气泡文字，气泡也不会压住图例。
+ * 用 ResizeObserver 量真实高度，窄屏下图例折成两行时避让高度自动跟着变。
+ */
+const legendEl = ref<HTMLElement | null>(null)
+const legendReserve = ref(0)
+let legendObserver: ResizeObserver | null = null
+watch(
+  legendEl,
+  (el) => {
+    legendObserver?.disconnect()
+    legendObserver = null
+    legendReserve.value = el ? Math.ceil(el.getBoundingClientRect().height) + 10 : 0
+    if (!el) return
+    legendObserver = new ResizeObserver(() => {
+      legendReserve.value = Math.ceil(el.getBoundingClientRect().height) + 10
+    })
+    legendObserver.observe(el)
+  },
+  { flush: 'post' },
+)
+onBeforeUnmount(() => legendObserver?.disconnect())
 
 function onViewChange(view: MapViewState): void {
   currentView = view
@@ -303,12 +327,12 @@ const mapPoints = computed<MapPointItem[]>(() => {
           color: device.color,
           shape: device.shape,
           title: bubbleHeadline(
-            item.applicantUnit,
+            unitAlias(item),
             vehicles.length
-              ? `${vehicles.join('、')} · ${occupyWidthText(item.occupyType as OccupyType)}`
+              ? `${vehicles.join('、')}·${vehicles.length}辆·${occupyWidthText(item.occupyType as OccupyType)}`
               : '路段占道',
           ),
-          subtitle: shiftRangeText(start, end, cycle.value),
+          subtitle: compactBubbleRange(start, end, cycle.value),
         })
         continue
       }
@@ -324,11 +348,9 @@ const mapPoints = computed<MapPointItem[]>(() => {
           atM,
           color: device.color,
           shape: device.shape,
-          title: bubbleHeadline(
-            item.applicantUnit,
-            stopTitle({ type: stop.type, count: stop.count, occupyType: stop.occupyType }),
-          ),
-          subtitle: shiftRangeText(stop.startTime, stop.endTime, cycle.value),
+          // 两行紧凑文案：第一行 单位别名·车型·N辆·幅别，第二行 占道时段（统一 M/D HH:mm–HH:mm）
+          title: bubbleHeadline(unitAlias(item), stopTitle(stop)),
+          subtitle: compactBubbleRange(stop.startTime, stop.endTime, cycle.value),
         })
       })
     }
@@ -591,6 +613,7 @@ function monthDayText(iso: string): string {
           :point-bubbles="bubbleList"
           :marker-draggable="false"
           :show-legend="false"
+          :bottom-inset="legendReserve"
           :initial-view="initialView"
           reset-align="left-top"
           @bubble-click="onBubbleClick"
@@ -598,12 +621,12 @@ function monthDayText(iso: string): string {
         />
 
         <!-- 仅显示道路：全幅 / 半幅 / 不占道（不含占道冲突）；其余档位显示六类车型图例，与实时地图「全部占道」一致 -->
-        <div v-if="focus === 'roads'" class="vehicle-legend map-legend live-legend">
+        <div v-if="focus === 'roads'" ref="legendEl" class="vehicle-legend map-legend live-legend">
           <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
           <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
           <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
         </div>
-        <div v-else class="vehicle-legend map-legend live-legend device-legend">
+        <div v-else ref="legendEl" class="vehicle-legend map-legend live-legend device-legend">
           <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
             <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
             {{ item.name }}

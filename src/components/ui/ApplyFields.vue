@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Application, MapFeature } from '@/types'
-import { occupyText, roadNames, segmentOccupySummary } from '@/utils/format'
+import { occupyText, roadNames, segmentOccupySummary, unitAlias } from '@/utils/format'
 import { applyPeriodText, formatStamp, occupySpanText } from '@/utils/time'
 import OccupySummary from './OccupySummary.vue'
 import StatusPill from './StatusPill.vue'
@@ -79,7 +79,7 @@ const applyTime = computed(() => {
     </p>
     <p class="apply-row">
       <span>申请单位：</span>
-      <b>{{ app.applicantUnit }}</b>
+      <b>{{ unitAlias(app) }}</b>
     </p>
     <p class="apply-row">
       <span>申请时间：</span>

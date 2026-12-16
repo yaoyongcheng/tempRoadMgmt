@@ -4,7 +4,7 @@ import type { MapFeature, RoadTone } from '@/types'
 import { ROAD_HEX, DEVICE_COLORS } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { distanceToPolyline, pointAlong, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
-import { layoutBubbles, type BubbleSpec } from '@/utils/bubbleLayout'
+import { layoutBubbles, type BubbleRect, type BubbleSpec } from '@/utils/bubbleLayout'
 import { DEVICE_MARKER_OUTLINE_RATIO, deviceMarkerWidth, roadBandWidth } from '@/utils/roadBand'
 import { bubbleParts, type BubbleTextPart } from '@/utils/bubbleText'
 import VehicleGlyph from './VehicleGlyph.vue'
@@ -92,6 +92,12 @@ const props = withDefaults(
      * 避免「先到位的空底图把视图重置掉」。
      */
     initialView?: MapViewState | null
+    /**
+     * 地图底部被页面浮层（如总图图例）占掉的高度（屏幕像素）。
+     * 气泡排版会把这块让出来，避免气泡落在图例下面被压住文字；
+     * 只有地图内确实排不下时才走 fallbackBounds 溢出。
+     */
+    bottomInset?: number
   }>(),
   {
     selectedIds: () => [],
@@ -116,6 +122,7 @@ const props = withDefaults(
     showReset: true,
     resetAlign: 'left-bottom',
     initialView: null,
+    bottomInset: 0,
   },
 )
 
@@ -719,7 +726,7 @@ const bubbleViews = computed<BubbleView[]>(() => {
     const first = bubble.lines[0]
     const vehicles = first.vehicles.length ? first.vehicles.join('/') : '无车辆'
     const more = bubble.lines.length > 1 ? ` 等${bubble.lines.length}单` : ''
-    const title = `${first.unit}  ${first.occupy}  ${first.time}${more}`
+    const title = `${first.unit}·${first.occupy}·${first.time}${more}`
     const subtitle = `${vehicles} · ${first.detail}`
     // 宽度按实测文字定（标题普通字重 400、只有幅别/时间等加粗 700；副标题整行加粗 700），
     // 但不超过可视区；超宽时文字折行
@@ -737,7 +744,7 @@ const bubbleViews = computed<BubbleView[]>(() => {
       textLines(subtitle, 9, inner, 700) +
       (props.bubbleHint ? 1 : 0)
     const h = Math.max(
-      props.bubbleHint ? 52 : 38,
+      props.bubbleHint ? 46 : 34,
       Math.ceil(lines * BUBBLE_LINE_H + BUBBLE_PAD_Y * 2 + BUBBLE_BORDER * 2),
     )
     // 路中点走向：和其他气泡同一套「横向路走上/下、纵向路走左/右」的判定
@@ -776,7 +783,7 @@ const bubbleViews = computed<BubbleView[]>(() => {
     })),
     [],
     { minX: 0, minY: 0, maxX: vw, maxY: vh },
-    { inset: 4, gap: 12, obstacles: chipGuards },
+    { inset: 4, gap: 10, obstacles: chipGuards },
   )
   const byId = new Map(placed.map((entry) => [entry.id, entry]))
   return items.flatMap((item) => {
@@ -807,9 +814,9 @@ const bubbleViews = computed<BubbleView[]>(() => {
  * 高度是按这几个数字算出来写进 inline style 的，两边一旦对不上，
  * iOS 上（字体度量与 Android/桌面不同）就会出现最后一行被圆角裁掉一截的情况。
  */
-const BUBBLE_LINE_H = 13
-const BUBBLE_PAD_X = 9
-const BUBBLE_PAD_Y = 5
+const BUBBLE_LINE_H = 12
+const BUBBLE_PAD_X = 8
+const BUBBLE_PAD_Y = 4
 const BUBBLE_BORDER = 1.2
 
 /**
@@ -891,19 +898,37 @@ interface PinBubbleView {
   subParts: BubbleTextPart[]
   color: string
   z: number
+  /** 超窄屏（容器 ≤340px）紧凑字号：8.5px，宽度才够三列排布 */
+  compact: boolean
+  /** 气泡很多（>24 个，如总图全天）时收一档字号：9px，保证能三列排布且全部落在可视区 */
+  dense: boolean
+  /** 地图可视区外（窄屏排不下时允许溢出到地图外展示）：不再拦截点击，页面控件仍可操作 */
+  outsideMap: boolean
   /** 气泡到点位的连线（屏幕坐标），从气泡边缘连到点位圆点外缘 */
   leader: { x1: number; y1: number; x2: number; y2: number }
 }
 
-const PIN_BUBBLE_H = 46
+const PIN_BUBBLE_H = 27
 /** 点位气泡的行高 / 内边距 / 描边：与 app.css 的 .pin-bubble 保持一致 */
-const PIN_LINE_H = 17
-const PIN_PAD_X = 8
-const PIN_PAD_Y = 3
-const PIN_BORDER = 1.4
+const PIN_LINE_H = 11
+const PIN_PAD_X = 2
+const PIN_PAD_Y = 1
+const PIN_BORDER = 1.2
+/** 气泡很多时（总图全天等）的收窄规格（.pin-bubble.is-dense，见 app.css） */
+const PIN_DENSE_H = 25
+const PIN_DENSE_TITLE = 9
+const PIN_DENSE_SUB = 9
+const PIN_DENSE_COUNT = 24
+/** 超窄屏紧凑规格（.pin-bubble.is-compact，见 app.css） */
+const PIN_COMPACT_H = 24
+const PIN_COMPACT_LINE_H = 10
+const PIN_COMPACT_TITLE = 8.5
+const PIN_COMPACT_SUB = 8.5
+const PIN_COMPACT_BORDER = 1
+const PIN_COMPACT_MAX_W = 340
 /** 气泡与点位的间距、气泡之间的最小间隙（屏幕像素） */
-const PIN_GAP = 9
-const PIN_PAD = 5
+const PIN_GAP = 5
+const PIN_PAD = 2
 
 /**
  * 点位处的路段走向：气泡按它决定主方向（横向路走上/下，纵向路走左/右）。
@@ -933,6 +958,22 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
   const { k, padX, padY } = bldBase.value
   const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
   const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  // 地图上的复位 / 缩放控件：作为硬避让区交给排版，气泡绝不压到按钮上（文字不被控件挡住）
+  const host = viewport.value?.getBoundingClientRect()
+  const avoid: BubbleRect[] = []
+  if (host && viewport.value) {
+    for (const el of viewport.value.querySelectorAll('.map-reset, .map-zoom')) {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        avoid.push({
+          x: r.left - host.left - 2,
+          y: r.top - host.top - 2,
+          w: r.width + 4,
+          h: r.height + 4,
+        })
+      }
+    }
+  }
   const scale = k * tf.s
   // 避让半径比实际绘制的圆点大一圈：气泡贴边不压点位，视觉上留出呼吸感
   const dotR = Math.max(5, 4.4 * unit.value * scale)
@@ -957,6 +998,21 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
   // 拖拽中的点位先占位（它跟着手指跑、最容易被挤），其余保持点位顺序
   const ranked = (id: string): number => (id === focusMarkerId.value ? 1 : 0)
   const ordered = [...props.pointBubbles].sort((a, b) => ranked(b.id) - ranked(a.id))
+  /*
+   * 气泡字号按密度自适应（文字格式不变，只收字号保证排得下）：
+   * - 超窄屏（≤340px）：紧凑规格（8.5px / 行高 10 / 内边距 1px），宽约 102px 才够三列排布；
+   * - 气泡 >24 个（总图全天 33 个）：密集规格（9px / 行高 10 / 内边距 1px），宽约 108px，三列排布；
+   * - 其余（详情 / 实时等）：常规规格（标题 11px、副标题 10px、行高 11）。 */
+  const compact = vw <= PIN_COMPACT_MAX_W
+  const dense = !compact && props.pointBubbles.length > PIN_DENSE_COUNT
+  const tight = compact || dense
+  const titleSize = compact ? PIN_COMPACT_TITLE : dense ? PIN_DENSE_TITLE : 11
+  const subSize = compact ? PIN_COMPACT_SUB : dense ? PIN_DENSE_SUB : 10
+  const lineH = compact ? PIN_COMPACT_LINE_H : dense ? 10 : PIN_LINE_H
+  const bPadX = tight ? 1 : PIN_PAD_X
+  const bPadY = tight ? 1 : PIN_PAD_Y
+  const bBorder = compact ? PIN_COMPACT_BORDER : PIN_BORDER
+  const minH = compact ? PIN_COMPACT_H : dense ? PIN_DENSE_H : PIN_BUBBLE_H
 
   const specs: (BubbleSpec & { bubble: (typeof props.pointBubbles)[number] })[] = []
   for (const bubble of ordered) {
@@ -964,13 +1020,14 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
     if (!dot) continue
     // 标题基础 400（只有幅别/时间等加粗 700）、副标题整行 700 + 等宽数字：
     // 字号、字重、数字宽度都按真实渲染量，气泡才不会比文字窄
-    const titleW = bubbleTextWidth(bubble.title, 12, 400)
-    const subW = bubbleTextWidth(bubble.subtitle, 11, 700, true)
+    const titleW = bubbleTextWidth(bubble.title, titleSize, 400)
+    const subW = bubbleTextWidth(bubble.subtitle, subSize, 700, true)
     // 内边距 + 描边 + 1px 余量；上限是可视区宽，只有真的放不下（<320px 窄屏）才折行
-    const chrome = PIN_PAD_X * 2 + PIN_BORDER * 2 + 1
-    const w = Math.min(Math.ceil(Math.max(titleW, subW) + chrome), Math.max(120, vw - 8))
-    const inner = w - PIN_PAD_X * 2 - PIN_BORDER * 2
-    const lines = textLines(bubble.title, 12, inner, 400) + textLines(bubble.subtitle, 11, inner, 700, true)
+    const chrome = bPadX * 2 + bBorder * 2 + 1
+    const w = Math.min(Math.ceil(Math.max(titleW, subW) + chrome), Math.max(tight ? 72 : 96, vw - 8))
+    const inner = w - bPadX * 2 - bBorder * 2
+    const lines =
+      textLines(bubble.title, titleSize, inner, 400) + textLines(bubble.subtitle, subSize, inner, 700, true)
     const marker = markerViews.value.find((item) => item.id === bubble.id)
     specs.push({
       bubble,
@@ -978,18 +1035,36 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       x: dot.x,
       y: dot.y,
       w,
-      // 折行时才长高；正常情况仍是原来的 46px，排版结果与之前一致
-      h: Math.max(PIN_BUBBLE_H, Math.ceil(lines * PIN_LINE_H + PIN_PAD_Y * 2 + PIN_BORDER * 2)),
+      // 折行时才长高；正常两行贴合 27px（紧凑规格 24px），紧凑且不会裁字
+      h: Math.max(minH, Math.ceil(lines * lineH + bPadY * 2 + bBorder * 2)),
       tangent: marker ? markerTangent(marker) : [1, 0],
     })
   }
 
-  const placed = layoutBubbles(
-    specs,
-    dots,
-    { minX: 0, minY: 0, maxX: vw, maxY: vh },
-    { inset: PIN_PAD, gap: PIN_GAP, leaderInset: 6 },
-  )
+  // 主边界是地图可视区（底部扣掉图例等浮层高度）；极端窄屏 / 超密点位排不下时，
+  // 允许气泡落到整屏范围（地图范围外，需求允许），调用方据 pinOverflow 取消裁剪并抬高层级。
+  const reserve = Math.max(0, props.bottomInset || 0)
+  const mapBottom = reserve > 0 && vh - reserve > 140 ? vh - reserve : vh
+  const primary = { minX: 0, minY: 0, maxX: vw, maxY: mapBottom }
+  const shell = viewport.value?.closest('.app')?.getBoundingClientRect()
+  const fallback =
+    shell && host && host.width > 0 && host.height > 0
+      ? {
+          minX: Math.min(0, shell.left - host.left),
+          minY: Math.min(0, shell.top - host.top),
+          maxX: Math.max(vw, shell.right - host.left),
+          // 不往地图下方扩：底部依次是图例与底部导航，气泡压上去会盖住图例文字
+          maxY: mapBottom,
+        }
+      : undefined
+  const placed = layoutBubbles(specs, dots, primary, {
+    inset: PIN_PAD,
+    gap: PIN_GAP,
+    leaderInset: 6,
+    spacing: 2,
+    avoid,
+    fallbackBounds: fallback,
+  })
 
   return placed.map((item) => {
     const spec = specs.find((entry) => entry.id === item.id)
@@ -1004,6 +1079,10 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       titleParts: bubbleParts(spec?.bubble.title ?? ''),
       subParts: bubbleParts(spec?.bubble.subtitle ?? ''),
       color: props.bubbleMono ? '#000000' : (spec?.bubble.color ?? '#0F3D91'),
+      compact,
+      dense,
+      outsideMap:
+        item.x < -0.5 || item.y < -0.5 || item.x + item.w > vw + 0.5 || item.y + item.h > vh + 0.5,
       // 拖动中的点位气泡置顶；其余按点位顺序递增，后出的不挡住先出的
       z:
         item.id === focusMarkerId.value
@@ -1012,6 +1091,18 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       leader: item.leader,
     }
   })
+})
+
+/**
+ * 是否有气泡被挤到地图可视区之外（窄屏 / 点位过密时的兜底）。
+ * 为 true 时取消 chip-layer 与地图视口的裁剪、抬高层级，让地图外的气泡也能完整显示。
+ */
+const pinOverflow = computed(() => {
+  const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
+  const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  return pinBubbleViews.value.some(
+    (item) => item.left < -0.5 || item.top < -0.5 || item.left + item.w > vw + 0.5 || item.top + item.h > vh + 0.5,
+  )
 })
 
 /* -------------------------------- 手势与视图 -------------------------------- */
@@ -1830,7 +1921,7 @@ defineExpose({ reset, getView })
     <div
       ref="viewport"
       class="map-viewport"
-      :class="{ 'is-live': interactive, 'is-dragging': dragging }"
+      :class="{ 'is-live': interactive, 'is-dragging': dragging, 'is-bubble-overflow': pinOverflow }"
       :style="{ aspectRatio: `${viewBoxSize.w} / ${viewBoxSize.h}` }"
       :data-zoom-zone="interactive ? 'map' : undefined"
       @pointerdown="onPointerDown"
@@ -1923,6 +2014,7 @@ defineExpose({ reset, getView })
             v-for="marker in markerViews"
             :key="`marker-${marker.id}`"
             :data-marker-shape="marker.shape || 'circle'"
+            :data-marker-key="marker.id"
           >
             <!-- 选中态：只套一圈细环，圆点大小、命中范围和拖动都不变（不放大） -->
             <circle
@@ -2055,6 +2147,7 @@ defineExpose({ reset, getView })
       <div
         v-if="badgeChips.length || bubbleViews.length || markerBadges.length || pinBubbleViews.length"
         class="chip-layer"
+        :class="{ 'is-overflow': pinOverflow }"
       >
         <span
           v-for="badge in markerBadges"
@@ -2137,7 +2230,8 @@ defineExpose({ reset, getView })
           v-for="pin in pinBubbleViews"
           :key="`pin-bubble-${pin.id}`"
           class="pin-bubble"
-          :class="{ 'is-mono': bubbleMono }"
+          :class="{ 'is-mono': bubbleMono, 'is-compact': pin.compact, 'is-dense': pin.dense, 'is-outside': pin.outsideMap }"
+          :data-pin-id="pin.id"
           @pointerdown.stop
           @pointerup.stop
           @click.stop="onPinBubbleClick(pin.id)"

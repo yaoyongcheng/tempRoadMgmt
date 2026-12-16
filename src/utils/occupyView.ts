@@ -124,9 +124,9 @@ export function stopTimeText(app: Application, stop: { startTime: string; endTim
   return shiftRangeText(stop.startTime, stop.endTime, cycleStartOf(app))
 }
 
-/** 气泡标题：汽车吊 · 1 辆 · 半幅 */
+/** 气泡标题：汽车吊·1辆·半幅（紧凑分隔，省出宽度给单位别名与时间，尽量控制在两行内） */
 export function stopTitle(stop: { type: string; count: number; occupyType: OccupyType }): string {
-  return `${stop.type || '未选类型'} · ${Math.max(1, stop.count)} 辆 · ${occupyWidthText(stop.occupyType)}`
+  return `${stop.type || '未选类型'}·${Math.max(1, stop.count)}辆·${occupyWidthText(stop.occupyType)}`
 }
 
 /**
@@ -147,18 +147,19 @@ export function cardSearchText(app: Application, features: MapFeature[] = []): s
     seg.name,
     ...seg.stops.map((stop) => `${stopTitle(stop)} ${stopTimeText(app, stop)}`),
   ])
-  // 搜索索引与卡片上看得见的字段对齐：申请单位也印在卡片上，搜它就应该能搜到
-  return [app.code, app.reason, app.applicantUnit, period, span, app.roadNamesText, ...occupyInfo].join(' ')
+  // 搜索索引与卡片上看得见的字段对齐：申请单位（全称与四字别名）都印在卡片上，搜它就应该能搜到
+  return [app.code, app.reason, app.applicantUnit, app.unitShort, period, span, app.roadNamesText, ...occupyInfo].join(' ')
 }
 
 /**
- * 气泡第一行：申请单位放在所有信息的最前面，其余文案与顺序原样保留。
+ * 气泡第一行：申请单位（四字别名）放在所有信息的最前面，其余文案与顺序原样保留。
+ * 用紧凑分隔符 `·` 串起来，避免空格把气泡挤成三行。
  *
  * 单位为空（老数据 / 兜底点位）时退回原串，绝不留下开头多余的「· 」。
  */
 export function bubbleHeadline(unit: string | null | undefined, body: string): string {
   const name = (unit ?? '').trim()
-  return name ? `${name} · ${body}` : body
+  return name ? `${name}·${body}` : body
 }
 
 /**

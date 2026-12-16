@@ -10,6 +10,7 @@ import { ApiError } from '@/api/http'
 import { mapConflictGroup } from '@/api/mappers'
 import { fetchConflictGroup } from '@/api/service'
 import { formatCnDate } from '@/utils/time'
+import { unitAlias } from '@/utils/format'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import ApplyFields from '@/components/ui/ApplyFields.vue'
@@ -104,7 +105,7 @@ async function resolve(): Promise<void> {
     </div>
     <p class="hint">
       {{ formatCnDate(group.date) }} · {{ group.overlapText }} ·
-      {{ apps.map((app) => app.applicantUnit).join('、') }}
+      {{ apps.map((app) => unitAlias(app)).join('、') }}
     </p>
 
     <div class="overview-map">

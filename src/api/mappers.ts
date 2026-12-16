@@ -218,7 +218,7 @@ export function mapOverviewApplication(vo: OverviewApplicationVO, road: Overview
     code: vo.code,
     ownerId: '',
     applicantUnit: vo.applicantUnit,
-    unitShort: '',
+    unitShort: vo.unitShort,
     contact: vo.contact,
     phone: vo.phone,
     reason: vo.reason ?? '',

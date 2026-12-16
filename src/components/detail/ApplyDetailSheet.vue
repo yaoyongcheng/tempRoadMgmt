@@ -4,7 +4,7 @@ import type { Application } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMapSheet } from '@/composables/useMapSheet'
-import { roadLengthM, statusSentence } from '@/utils/format'
+import { roadLengthM, statusSentence, unitAlias } from '@/utils/format'
 import { approvalTimeline } from '@/utils/approval'
 import { buildAppPoints, type AppPoint } from '@/utils/points'
 import { pointBubbles, roadMapColors } from '@/utils/occupyView'
@@ -125,8 +125,8 @@ const appMarkers = computed(() =>
   }),
 )
 
-/** 气泡里要不要带申请单位：劳务端不带，管理端带 */
-const unitText = computed(() => (props.showUnit === false ? '' : props.app.applicantUnit))
+/** 气泡里要不要带申请单位（四字别名）：劳务端不带，管理端带 */
+const unitText = computed(() => (props.showUnit === false ? '' : unitAlias(props.app)))
 
 /** 地图气泡：申请单位在最前，后面仍是「汽车吊 · 1 辆 · 半幅」，第二行是起止时间 */
 const appBubbles = computed(() => pointBubbles(points.value, unitText.value))
@@ -232,7 +232,7 @@ watch(
         <!-- 申请内容：字段与顺序按设计稿（单位 / 联系人 / 原因 / 申请时段 / 占道时间 / 安全措施） -->
         <section class="block">
           <h3>申请内容</h3>
-          <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ app.applicantUnit }}</b></div>
+          <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ unitAlias(app) }}</b></div>
           <div class="kv"><span>联系人</span><b>{{ app.contact }} {{ app.phone }}</b></div>
           <div class="kv"><span>申请原因</span><b>{{ app.reason?.trim() || '—' }}</b></div>
           <div class="kv">
