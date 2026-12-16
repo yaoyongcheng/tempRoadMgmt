@@ -103,6 +103,14 @@ export function unitAlias(app: { unitShort?: string; applicantUnit?: string } | 
 }
 
 /**
+ * 审批详情 / 审批列表 / 详情导出 PDF 等「申请单位」字段使用完整单位名称（applicant_unit 全称），
+ * 不用四字别名；只有历史数据缺少全称时才退回别名。地图气泡仍用 unitAlias 保持紧凑。
+ */
+export function unitFullName(app: { unitShort?: string; applicantUnit?: string } | null | undefined): string {
+  return (app?.applicantUnit || '').trim() || unitAlias(app)
+}
+
+/**
  * 状态提示文案。
  *
  * `approver` 只影响「已驳回」那句：申请人看到的是他要点的「一键新建」，

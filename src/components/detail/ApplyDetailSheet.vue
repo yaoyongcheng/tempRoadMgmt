@@ -4,7 +4,7 @@ import type { Application } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMapSheet } from '@/composables/useMapSheet'
-import { roadLengthM, statusSentence, unitAlias } from '@/utils/format'
+import { roadLengthM, statusSentence, unitAlias, unitFullName } from '@/utils/format'
 import { approvalTimeline } from '@/utils/approval'
 import { buildAppPoints, type AppPoint } from '@/utils/points'
 import { pointBubbles, roadMapColors } from '@/utils/occupyView'
@@ -232,7 +232,7 @@ watch(
         <!-- 申请内容：字段与顺序按设计稿（单位 / 联系人 / 原因 / 申请时段 / 占道时间 / 安全措施） -->
         <section class="block">
           <h3>申请内容</h3>
-          <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ unitAlias(app) }}</b></div>
+          <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ unitFullName(app) || '—' }}</b></div>
           <div class="kv"><span>联系人</span><b>{{ app.contact }} {{ app.phone }}</b></div>
           <div class="kv"><span>申请原因</span><b>{{ app.reason?.trim() || '—' }}</b></div>
           <div class="kv">

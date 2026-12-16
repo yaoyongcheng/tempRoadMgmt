@@ -1,6 +1,6 @@
 import type { Application, MapFeature, MapLabel, OccupyType } from '@/types'
 import { SAFETY_OPTIONS } from '@/types'
-import { occupyWidthText, unitAlias } from './format'
+import { occupyWidthText, unitAlias, unitFullName } from './format'
 import { pointAlong, trimEnds } from './geometry'
 import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import { bubbleHeadline, roadMapColors, stopTimeText, stopTitle, viewSegments } from './occupyView'
@@ -200,7 +200,7 @@ function paintForm(
   // 劳务端不出现「申请单位」，首行改放联系人 + 联系电话；「占道类型」整行铺开
   y = showUnit
     ? pairRow(ctx, x, y, halfW, [
-        ['申请单位', unitAlias(app) || '未填'],
+        ['申请单位', unitFullName(app) || '未填'],
         ['联系人', app.contact || '未填'],
       ])
     : pairRow(ctx, x, y, halfW, [
@@ -568,9 +568,16 @@ function valueCell(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.rect(x, y, w, h)
   ctx.clip()
   ctx.fillStyle = '#1c2430'
-  ctx.font = `500 13px ${FONT}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
+  // 申请单位改为完整名称后可能变长：放不下时逐级缩小字号，保证全称完整可见而不被裁切
+  let size = 13
+  ctx.font = `500 ${size}px ${FONT}`
+  const maxW = w - 16
+  while (size > 9 && ctx.measureText(text).width > maxW) {
+    size -= 0.5
+    ctx.font = `500 ${size}px ${FONT}`
+  }
   ctx.fillText(text, x + 8, y + h / 2)
   ctx.restore()
 }

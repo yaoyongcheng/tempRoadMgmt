@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Application, MapFeature } from '@/types'
-import { occupyWidthText, unitAlias } from '@/utils/format'
+import { occupyWidthText, unitFullName } from '@/utils/format'
 import { roadColorsFor, stopTimeText, viewSegments } from '@/utils/occupyView'
 import { applyPeriodText, occupySpanText } from '@/utils/time'
 
@@ -54,7 +54,7 @@ const occupyTimeText = computed(() =>
     <template v-if="!roadsOnly">
       <p v-if="unit" class="apply-row">
         <span>申请单位：</span>
-        <b>{{ unitAlias(app) || '—' }}</b>
+        <b>{{ unitFullName(app) || '—' }}</b>
       </p>
       <p class="apply-row">
         <span>申请原因：</span>
