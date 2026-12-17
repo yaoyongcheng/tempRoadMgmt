@@ -24,6 +24,16 @@ export const PIN_BUBBLE_CSS = {
   radius: 5,
   minHeight: 27,
   leaderWidth: 1.2,
+  /** 连线靠气泡一端的主题色强调段（页面 .pin-link-accent 同口径） */
+  leaderAccentWidth: 2.2,
+  leaderAccentLength: 8,
+  /** 连线接入点的高亮接点（页面 .pin-bubble.has-leader 同口径） */
+  portRadius: 3,
+  portStroke: 2,
+  portOffset: 1.2,
+  /** 气泡内侧弧形填充（页面 .pin-bubble-arc 同口径：圆心在内边框接点，被气泡内轮廓裁切） */
+  arcRadius: 9,
+  arcOpacity: 0.2,
   borderColor: '#D0D5DD',
   bg: '#ffffff',
   text: '#000000',
@@ -191,6 +201,8 @@ export interface PinCalloutPaint extends PinCalloutRect {
  * 画一个页面 .pin-bubble 同款气泡（可选带黑色引线）：
  * 浅灰外框 1.2px + 白底 + 圆角 5 + 轻阴影；标题黑色（400 普通 / 700 高亮），
  * 副标题黑色整行 700；两行行高 12，整体在最小高 30 内垂直居中。
+ * 带引线时同步绘制页面同款的连线接入点高亮接点、气泡内侧小弧形填充
+ * 以及靠气泡一端的主题色强调段。
  */
 export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutPaint): void {
   const ui = args.ui ?? 1
@@ -201,7 +213,27 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
   const padX = c.padX * ui
   const padY = c.padY * ui
 
-  if (args.leader) {
+  const accent = args.markerColor || '#2457D6'
+  const geo = (() => {
+    if (!args.leader) return null
+    const dx = args.leader.x2 - args.leader.x1
+    const dy = args.leader.y2 - args.leader.y1
+    const len = Math.hypot(dx, dy)
+    if (len <= 0.5) return null
+    const ux = dx / len
+    const uy = dy / len
+    return {
+      x1: args.leader.x1,
+      y1: args.leader.y1,
+      ux,
+      uy,
+      len,
+      cx: args.leader.x1 + ux * c.portOffset * ui,
+      cy: args.leader.y1 + uy * c.portOffset * ui,
+    }
+  })()
+
+  if (args.leader && geo) {
     ctx.save()
     ctx.strokeStyle = c.leaderColor
     ctx.lineWidth = c.leaderWidth * ui
@@ -209,6 +241,14 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
     ctx.beginPath()
     ctx.moveTo(args.leader.x1, args.leader.y1)
     ctx.lineTo(args.leader.x2, args.leader.y2)
+    ctx.stroke()
+    // 靠气泡一端叠一段主题色强调线，与气泡上的高亮接点衔接
+    const accentLen = Math.min(geo.len, c.leaderAccentLength * ui)
+    ctx.strokeStyle = accent
+    ctx.lineWidth = c.leaderAccentWidth * ui
+    ctx.beginPath()
+    ctx.moveTo(geo.x1, geo.y1)
+    ctx.lineTo(geo.x1 + geo.ux * accentLen, geo.y1 + geo.uy * accentLen)
     ctx.stroke()
     ctx.restore()
   }
@@ -225,6 +265,32 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
   ctx.fill()
   ctx.restore()
 
+  // 气泡内侧弧形填充：与页面 .pin-bubble-arc 一致，圆心在内边框接点，
+  // 由气泡内边框轮廓与内圆角统一裁切 —— 直边贴合、角部自然填满圆角，与边框无缝衔接
+  if (geo) {
+    const R = c.arcRadius * ui
+    const arcX = geo.x1 - geo.ux * border
+    const arcY = geo.y1 - geo.uy * border
+    const innerW = Math.max(0, args.w - border * 2)
+    const innerH = Math.max(0, args.h - border * 2)
+    const innerRadius = Math.max(0, radius - border)
+    ctx.save()
+    roundRectPath(ctx, args.x + border, args.y + border, innerW, innerH, innerRadius)
+    ctx.clip()
+    ctx.globalAlpha = c.arcOpacity
+    ctx.fillStyle = accent
+    ctx.beginPath()
+    ctx.arc(arcX, arcY, R, 0, Math.PI * 2)
+    ctx.fill()
+    // 弧形边缘加一圈同透明度细线，与页面 .pin-bubble-arc 的内描边一致
+    ctx.beginPath()
+    ctx.arc(arcX, arcY, R - 0.5 * ui, 0, Math.PI * 2)
+    ctx.lineWidth = 1 * ui
+    ctx.strokeStyle = accent
+    ctx.stroke()
+    ctx.restore()
+  }
+
   // 浅灰色外框
   ctx.save()
   ctx.strokeStyle = c.borderColor
@@ -232,6 +298,26 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
   roundRectPath(ctx, args.x, args.y, args.w, args.h, radius)
   ctx.stroke()
   ctx.restore()
+
+  // 连线接入点高亮接点：白芯 + 主题色粗环 + 柔光，圆心沿连线方向略微外移，不压文字
+  if (geo) {
+    const r = c.portRadius * ui
+    ctx.save()
+    ctx.shadowColor = accent
+    ctx.shadowBlur = 5 * ui
+    ctx.fillStyle = c.bg
+    ctx.beginPath()
+    ctx.arc(geo.cx, geo.cy, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    ctx.save()
+    ctx.strokeStyle = accent
+    ctx.lineWidth = c.portStroke * ui
+    ctx.beginPath()
+    ctx.arc(geo.cx, geo.cy, r - (c.portStroke * ui) / 2, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
 
   // 文字：两行（标题 + 副标题）在框内垂直居中，全黑
   const lines = args.subtitle ? 2 : 1

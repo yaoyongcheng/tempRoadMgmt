@@ -906,6 +906,19 @@ interface PinBubbleView {
   outsideMap: boolean
   /** 气泡到点位的连线（屏幕坐标），从气泡边缘连到点位圆点外缘 */
   leader: { x1: number; y1: number; x2: number; y2: number }
+  /** 是否存在有效连线（极短/重合时不画连接点高亮） */
+  hasLeader: boolean
+  /** 连线接入点在气泡内的定位（相对 padding box，已扣除描边）：供接点高亮伪元素使用 */
+  port: { x: number; y: number }
+  /** 气泡内侧的弧形填充圆心（相对 padding box，落在内边框接点上）：由气泡内轮廓裁切 */
+  arc: { x: number; y: number }
+  /** 连线靠气泡一端的主题色强调段（屏幕坐标）：与接点高亮衔接 */
+  leaderAccent: { x1: number; y1: number; x2: number; y2: number } | null
+  /** 接点呼吸动画的起始相位（秒，负值错开，避免整屏气泡同步闪动） */
+  pulseDelay: number
+  /** 气泡描边宽度与圆角半径（CSS 像素）：与 app.css 的 .pin-bubble 严格一致，供内侧弧形裁切对齐 */
+  border: number
+  radius: number
 }
 
 const PIN_BUBBLE_H = 27
@@ -929,6 +942,60 @@ const PIN_COMPACT_MAX_W = 340
 /** 气泡与点位的间距、气泡之间的最小间隙（屏幕像素） */
 const PIN_GAP = 5
 const PIN_PAD = 2
+/** 连线高亮接点的圆心偏移（CSS 像素）：接点尺寸/描边与 app.css 的 .pin-bubble.has-leader 严格一致 */
+const PIN_PORT_OFFSET = 1.2
+const PIN_LEADER_ACCENT_LEN = 8
+
+/**
+ * 有连线的气泡在连线接入点画高亮接点：接点圆心沿连线方向略微外移，
+ * 避免盖住气泡内文字；同时给连线靠气泡一端叠一段主题色强调线。
+ * 气泡内侧再放一个以接入点为圆心的弧形填充（半径 9px，见 app.css 的 .pin-bubble-arc）：
+ * 由气泡内边框轮廓（含圆角）统一裁切，直边处贴边、角部自然填满圆角，
+ * 与气泡边框共用同一条轮廓线，不产生缝隙或错位。
+ */
+function pinLeaderVisual(
+  box: BubbleRect,
+  border: number,
+  leader: { x1: number; y1: number; x2: number; y2: number },
+): {
+  hasLeader: boolean
+  port: { x: number; y: number }
+  arc: { x: number; y: number }
+  leaderAccent: { x1: number; y1: number; x2: number; y2: number } | null
+} {
+  const dx = leader.x2 - leader.x1
+  const dy = leader.y2 - leader.y1
+  const len = Math.hypot(dx, dy)
+  if (len <= 0.5) {
+    return { hasLeader: false, port: { x: 0, y: 0 }, arc: { x: 0, y: 0 }, leaderAccent: null }
+  }
+  const ux = dx / len
+  const uy = dy / len
+  // 连线相对气泡的外向单位向量（从气泡指向点位）；接点/弧心坐标均以 padding box 为原点
+  const edgeX = leader.x1 - box.x - border
+  const edgeY = leader.y1 - box.y - border
+  const port = {
+    x: edgeX + ux * PIN_PORT_OFFSET,
+    y: edgeY + uy * PIN_PORT_OFFSET,
+  }
+  // 弧心退到内边框边界上的接入点，圆弧由气泡内轮廓裁切（见 .pin-bubble-arc）
+  const arc = {
+    x: edgeX - ux * border,
+    y: edgeY - uy * border,
+  }
+  const accentLen = Math.min(len, PIN_LEADER_ACCENT_LEN)
+  return {
+    hasLeader: true,
+    port,
+    arc,
+    leaderAccent: {
+      x1: leader.x1,
+      y1: leader.y1,
+      x2: leader.x1 + ux * accentLen,
+      y2: leader.y1 + uy * accentLen,
+    },
+  }
+}
 
 /**
  * 点位处的路段走向：气泡按它决定主方向（横向路走上/下，纵向路走左/右）。
@@ -1068,6 +1135,8 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
 
   return placed.map((item) => {
     const spec = specs.find((entry) => entry.id === item.id)
+    const order = props.pointBubbles.findIndex((entry) => entry.id === item.id)
+    const visual = pinLeaderVisual(item, bBorder, item.leader)
     return {
       id: item.id,
       left: item.x,
@@ -1084,11 +1153,16 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       outsideMap:
         item.x < -0.5 || item.y < -0.5 || item.x + item.w > vw + 0.5 || item.y + item.h > vh + 0.5,
       // 拖动中的点位气泡置顶；其余按点位顺序递增，后出的不挡住先出的
-      z:
-        item.id === focusMarkerId.value
-          ? 60
-          : 6 + props.pointBubbles.findIndex((entry) => entry.id === item.id),
+      z: item.id === focusMarkerId.value ? 60 : 6 + Math.max(0, order),
       leader: item.leader,
+      hasLeader: visual.hasLeader,
+      port: visual.port,
+      arc: visual.arc,
+      leaderAccent: visual.leaderAccent,
+      // 负延迟错开各气泡的呼吸相位；同一气泡保持确定相位，不随重排跳变
+      pulseDelay: -(((Math.max(0, order) * 379) % 2800) / 1000),
+      border: bBorder,
+      radius: compact || dense ? 4 : 5,
     }
   })
 })
@@ -2213,24 +2287,38 @@ defineExpose({ reset, getView })
           :width="viewportBox.w"
           :height="viewportBox.h"
         >
-          <line
-            v-for="pin in pinBubbleViews"
-            :key="`pin-link-${pin.id}`"
-            :x1="pin.leader.x1"
-            :y1="pin.leader.y1"
-            :x2="pin.leader.x2"
-            :y2="pin.leader.y2"
-            stroke="#000000"
-            stroke-width="1.2"
-            stroke-linecap="round"
-          />
+          <g v-for="pin in pinBubbleViews" :key="`pin-link-${pin.id}`">
+            <!-- 连线本体：黑色圆头细线，从点位符号外缘连到气泡边缘 -->
+            <line
+              class="pin-link-base"
+              :x1="pin.leader.x1"
+              :y1="pin.leader.y1"
+              :x2="pin.leader.x2"
+              :y2="pin.leader.y2"
+              stroke="#000000"
+              stroke-width="1.2"
+              stroke-linecap="round"
+            />
+            <!-- 靠气泡一端的主题色强调段：与气泡上的高亮接点衔接，线「插入」气泡的关系更明确 -->
+            <line
+              v-if="pin.leaderAccent"
+              class="pin-link-accent"
+              :x1="pin.leaderAccent.x1"
+              :y1="pin.leaderAccent.y1"
+              :x2="pin.leaderAccent.x2"
+              :y2="pin.leaderAccent.y2"
+              :stroke="pin.color"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+          </g>
         </svg>
 
         <div
           v-for="pin in pinBubbleViews"
           :key="`pin-bubble-${pin.id}`"
           class="pin-bubble"
-          :class="{ 'is-mono': bubbleMono, 'is-compact': pin.compact, 'is-dense': pin.dense, 'is-outside': pin.outsideMap }"
+          :class="{ 'is-mono': bubbleMono, 'is-compact': pin.compact, 'is-dense': pin.dense, 'is-outside': pin.outsideMap, 'has-leader': pin.hasLeader }"
           :data-pin-id="pin.id"
           @pointerdown.stop
           @pointerup.stop
@@ -2241,9 +2329,19 @@ defineExpose({ reset, getView })
             width: `${pin.w}px`,
             minHeight: `${pin.h}px`,
             '--pin': pin.color,
+            '--pb-port-x': `${pin.port.x}px`,
+            '--pb-port-y': `${pin.port.y}px`,
+            '--pb-arc-x': `${pin.arc.x}px`,
+            '--pb-arc-y': `${pin.arc.y}px`,
+            // 与 .pin-bubble 的描边/圆角保持同一口径：供内侧弧形填充精确裁切内轮廓
+            '--pb-border': `${pin.border}px`,
+            '--pb-radius': `${pin.radius}px`,
+            '--pb-pulse-delay': `${pin.pulseDelay}s`,
             zIndex: pin.z,
           }"
         >
+          <!-- 连线接入点在气泡内侧的一小段弧形填充：强化接点与气泡本体的关联，垫在文字下层 -->
+          <i v-if="pin.hasLeader" class="pin-bubble-arc" aria-hidden="true" />
           <b class="pin-bubble-title">
             <span
               v-for="(part, index) in pin.titleParts"
