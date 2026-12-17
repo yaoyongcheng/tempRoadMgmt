@@ -23,8 +23,9 @@ import StatusPill from '@/components/ui/StatusPill.vue'
  * 劳务是撤回 / 重提，管理端是驳回 / 通过。所以这里把主体收成一份组件，
  * 两个页面各自只负责外壳（AppShell）与操作条，样式与交互不会再各演化一套。
  *
- * 版面与「选择占道位置」完全同一套：地图在上、白色抽屉在下，
- * 抓手可上下拖（peek / half / tall 三档吸附），点地图空白 / 缩放 / 平移自动收起。
+ * 版面与「选择占道位置」同一套：地图在上、白色抽屉固定浮在下方。
+ * 详情两页的抽屉**固定在第一级高度不变**（不能拖也不能收起），内容在抽屉内部滚动查看；
+ * 上方地图高度 / 位置 / 缩放恒定，点地图、缩放、平移都不会影响抽屉与地图。
  */
 // 注意：showUnit 必须显式给默认值。Vue 对未传的 Boolean prop 默认按 false 处理，
 // 不写 withDefaults 的话管理端（不传该 prop）也会跟着隐藏单位。
@@ -53,30 +54,20 @@ const map = useMapStore()
 const workEl = ref<HTMLElement | null>(null)
 const {
   workH,
-  panelH,
-  stop: panelStop,
-  dragging: panelDragging,
+  openH,
   full: mapFull,
   toggleFull,
-  collapse: collapsePanel,
-  onGrabDown,
-  onGrabMove,
-  onGrabUp,
-  onGrabClick,
 } = useMapSheet(workEl)
 
-/** 地图交互（点空白 / 缩放 / 平移）：收起抽屉，地图占更大区域 */
-function onMapAct(): void {
-  collapsePanel()
-}
-
 /**
- * 地图当前高度 = 容器高 - 抽屉高。
- * 抽屉拉到 tall 档时地图只剩 200 上下，图例（贴底 40px）会压住车辆气泡，
- * 这时候收起图例，把这点高度让给地图；拉回来再显示。
+ * 地图高度 = 容器高 - 第一级抽屉高（固定值，不跟抽屉拖动/收起变化）。
+ * 抽屉是浮层，地图区域恒定，缩放和平移都不受影响。
  */
-const mapH = computed(() => Math.max(0, workH.value - panelH.value))
-/** 有占道点位时才出图例；抽屉拉到 tall 档地图太矮时先收起，避免压住气泡 */
+const mapH = computed(() => {
+  if (!workH.value) return 0
+  return mapFull.value ? workH.value : Math.max(0, workH.value - openH.value)
+})
+/** 有占道点位时才出图例；地图太矮时收起图例，避免压住气泡 */
 const hasPoints = computed(() => points.value.length > 0)
 const showLegend = computed(() => hasPoints.value && mapH.value >= 240)
 
@@ -152,7 +143,7 @@ watch(
 
 <template>
   <div ref="workEl" :class="mapFull ? 'sheet-work is-full' : 'sheet-work'">
-    <div class="map-stage">
+    <div class="map-stage" :style="mapH ? { height: mapH + 'px' } : undefined">
       <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
       <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
         {{ mapFull ? '退出全屏' : '全屏' }}
@@ -166,9 +157,6 @@ watch(
         :marker-draggable="false"
         :tap-locked="mapFull"
         :show-reset="false"
-        @user-act="onMapAct"
-        @road-click="onMapAct"
-        @bubble-click="onMapAct"
       />
       <!-- 车辆图例：与实时地图「全部占道」一致（六类车型 + 各自形状 / 颜色），纯说明不吃指针 -->
       <div v-if="showLegend" class="vehicle-legend map-legend live-legend device-legend">
@@ -182,26 +170,12 @@ watch(
     <!-- 信息抽屉：与「选择占道位置」同一个抓手 / 档位 / 动画 -->
     <div
       v-if="!mapFull"
-      :class="['sheet-panel', { 'is-dragging': panelDragging, 'is-peek': panelStop === 'peek' }]"
-      :style="{ height: panelH ? panelH + 'px' : undefined }"
+      class="sheet-panel is-fixed"
+      :style="{ height: openH ? openH + 'px' : undefined }"
     >
-      <div
-        class="sheet-grab"
-        role="button"
-        tabindex="0"
-        :aria-label="panelStop === 'peek' ? '上拉查看单据信息' : '下滑收起单据信息'"
-        :aria-expanded="panelStop !== 'peek'"
-        @pointerdown="onGrabDown"
-        @pointermove="onGrabMove"
-        @pointerup="onGrabUp"
-        @pointercancel="onGrabUp"
-        @click="onGrabClick"
-        @keydown.enter.prevent="onGrabClick"
-        @keydown.space.prevent="onGrabClick"
-      >
+      <div class="sheet-grab is-fixed">
         <i aria-hidden="true" />
         <b>单据信息</b>
-        <em>{{ panelStop === 'peek' ? '上拉查看' : '下滑收起' }}</em>
       </div>
 
       <div :class="['sheet-scroll', 'detail-scroll', { 'is-last': !hasAction }]">

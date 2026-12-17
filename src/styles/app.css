@@ -1194,14 +1194,21 @@ input[type='range'] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 抽屉收起后露出的区域与地图底色一致，像地图延伸出去的底 */
+  position: relative;
+  background: #edeff2;
 }
 
+/*
+ * 地图区域高度固定为首屏可见高度（容器高 - 第一级抽屉高）：
+ * 页面会写内联 px（mapStageH），这里 52% 只作首帧兜底。
+ * 抽屉是绝对定位浮层，上下拖动不会挤压地图，地图位置 / 缩放完全不受影响。
+ */
 .pick-work .map-stage,
 .sheet-work .map-stage {
-  flex: 1;
-  /* 与 useMapSheet 的 SHEET_MIN_MAP_H 对应：面板再高也要给地图留出这么多 */
-  min-height: 150px;
-  height: auto;
+  flex: none;
+  height: 52%;
+  min-height: 0;
   border-radius: 0;
   position: relative;
 }
@@ -1245,6 +1252,12 @@ input[type='range'] {
  */
 .pick-panel,
 .sheet-panel {
+  /* 浮在地图上方的独立抽屉层：只改自身高度，不参与地图的布局计算 */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 80;
   flex: none;
   min-height: 0;
   display: flex;
@@ -1260,6 +1273,24 @@ input[type='range'] {
 .pick-panel.is-dragging,
 .sheet-panel.is-dragging {
   transition: none;
+}
+
+/* 详情两页的抽屉固定在第一级高度：只作信息面板，不提供拖拽手势 */
+.sheet-panel.is-fixed {
+  transition: none;
+}
+.sheet-grab.is-fixed {
+  cursor: default;
+  touch-action: pan-y;
+}
+
+/* 详情两页的抽屉固定在第一级高度：只作信息面板，不提供拖拽手势 */
+.sheet-panel.is-fixed {
+  transition: none;
+}
+.sheet-grab.is-fixed {
+  cursor: default;
+  touch-action: pan-y;
 }
 
 /* 抓手：整条都可拖，顶部一根短横条给「能拉」的暗示 */

@@ -94,25 +94,62 @@ const pending = ref(false)
 /* --------------------------- 地图 / 信息面板比例 --------------------------- */
 
 /**
- * 地图 + 下方「占道信息」抽屉：与申请详情页共用 useMapSheet。
+ * 地图 + 下方「占道信息」抽屉：与申请详情 / 审批详情共用 useMapSheet。
  *
- * 档位、吸附速度、抓手手势都只有一份（peek / half / tall），
- * 两个页面的抽屉因此不会各自演化成两种手感。
+ * 抽屉只有两级：open（首屏默认高度，刚好露出「增加占道位置」按钮）与 peek（收起到最底端），
+ * 并且是浮层，升降不改变上方地图的高度 / 位置 / 缩放。
  */
 const workEl = ref<HTMLElement | null>(null)
 const {
+  workH,
   panelH,
+  openH,
   stop: panelStop,
   dragging: panelDragging,
   full: mapFull,
   toggleFull,
   collapse: collapsePanel,
   expand: expandPanel,
+  setOpenHeight,
   onGrabDown,
   onGrabMove,
   onGrabUp,
   onGrabClick,
 } = useMapSheet(workEl)
+
+/** 地图区域高度：固定为首屏可见高度（容器高 - 第一级抽屉高），脱离抽屉高度变化 */
+const mapStageH = computed(() => {
+  if (!workH.value) return 0
+  return mapFull.value ? workH.value : Math.max(0, workH.value - openH.value)
+})
+
+/**
+ * 实测「刚好露出增加占道位置按钮」所需的面板高度，登记为全局第一级高度：
+ * 进入页面的首屏高度 = 该按钮完整可见（底部留 12px 呼吸），同时同步给详情两页。
+ */
+function fitOpenToAddButton(): void {
+  const work = workEl.value
+  const scroll = scrollEl.value
+  if (!work || !scroll) return
+  const panel = work.querySelector<HTMLElement>('.pick-panel')
+  const btn = scroll.querySelector<HTMLElement>(':scope > .btn.ghost.block')
+  if (!panel || !btn) return
+  const pR = panel.getBoundingClientRect()
+  const sR = scroll.getBoundingClientRect()
+  const bR = btn.getBoundingClientRect()
+  const offsetInPanel = sR.top - pR.top
+  const buttonBottom = bR.bottom - sR.top + scroll.scrollTop
+  setOpenHeight(Math.ceil(offsetInPanel + buttonBottom + 12))
+}
+
+onMounted(async () => {
+  await nextTick()
+  fitOpenToAddButton()
+  // 字体 / 底图异步就绪后高度可能再变一点，再校一次（只保证按钮不被裁）
+  window.setTimeout(() => {
+    if (!panelDragging.value) fitOpenToAddButton()
+  }, 320)
+})
 
 /** 地图交互（点空白 / 缩放 / 平移）：收起面板 */
 function onMapAct(): void {
@@ -123,7 +160,7 @@ function onMapAct(): void {
 function onRoadClick(id: string): void {
   const before = form.value.segments.length
   addRoad(id)
-  if (form.value.segments.length > before) expandPanel('half')
+  if (form.value.segments.length > before) expandPanel()
 }
 /** 地图组件实例：用于「复位」按钮恢复初始视图 */
 const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
@@ -730,7 +767,7 @@ function leaveToBack(): void {
 <template>
   <AppShell title="选择占道位置" :back="back" :back-fixed="managerMode" flush bare>
     <div ref="workEl" :class="mapFull ? 'pick-work is-full' : 'pick-work'">
-      <div class="map-stage">
+      <div class="map-stage" :style="mapStageH ? { height: mapStageH + 'px' } : undefined">
         <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
         <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
           {{ mapFull ? '退出全屏' : '全屏' }}
