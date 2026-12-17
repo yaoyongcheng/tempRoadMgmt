@@ -678,91 +678,49 @@ input[type='range'] {
 }
 
 /*
- * 带连线的气泡：在线缆接入点加「高亮接点」，强化线—气泡的视觉关联。
- * - 接点圆心沿连线方向略向气泡外偏，白芯 + 主题色粗环 + 柔光，与线端的强调段衔接；
- * - ::before / ::after 绝对定位、不参与布局与命中测试，z-index:-1 位于文字下方、
- *   气泡背景与边框上方（气泡自身是独立层叠上下文），不遮挡任何文字；
- * - 外圈只做 transform / opacity 呼吸扩散，相位由 --pb-pulse-delay 错开，避免整屏同步闪动。
+ * 带连线的气泡：在连线交汇处用气泡外框顺延出的尾形轮廓包住接入点（见 .pin-bubble-tail），
+ * 交汇处不画圆点、气泡内侧不另画圆弧填充，使气泡外框与连线衔接自然、层级清晰。
  */
 /*
- * 连线接入点内侧的弧形填充：以接入点为圆心的低透明度主题色圆，由气泡内边框轮廓
- * （padding box + 内圆角半径）统一裁切 —— 直边处沿边框走势贴合，角部自然填满圆角，
- * 与气泡边框共用同一条轮廓线，无缝贴合、无错位或多余重叠；位于文字下层，不遮挡文字。
+ * 连线交汇处的尾形外框（参考对话气泡）：气泡边框在接入点顺延成一小段尾形轮廓把连线包住。
+ * - 白底填充盖住原边框横跨尾根的一段与尾形内部，描边与 .pin-bubble 外框同色同宽；
+ * - SVG 以气泡外框（border-box）为坐标原点，允许溢出显示；位于气泡背景/边框之上、文字之下，
+ *   不参与布局与命中测试。
  */
-.pin-bubble-arc {
+.pin-bubble-tail {
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  /* 与 .pin-bubble 的内侧圆角严格一致（外圆角 - 描边宽度） */
-  border-radius: calc(var(--pb-radius, 5px) - var(--pb-border, 1.2px));
+  left: calc(-1 * var(--pb-border, 1.2px));
+  top: calc(-1 * var(--pb-border, 1.2px));
+  width: calc(100% + 2 * var(--pb-border, 1.2px));
+  height: calc(100% + 2 * var(--pb-border, 1.2px));
+  overflow: visible;
   pointer-events: none;
-}
-
-.pin-bubble-arc::before {
-  content: '';
-  position: absolute;
-  left: var(--pb-arc-x, 0px);
-  top: var(--pb-arc-y, 0px);
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  border-radius: 50%;
-  background: var(--pin, #0f3d91);
-  box-shadow: inset 0 0 0 1px var(--pin, #0f3d91);
-  opacity: 0.2;
-}
-
-.pin-bubble.has-leader::before,
-.pin-bubble.has-leader::after {
-  content: '';
-  position: absolute;
   z-index: -1;
-  box-sizing: border-box;
-  width: 6px;
-  height: 6px;
-  left: calc(var(--pb-port-x, 0px) - 3px);
-  top: calc(var(--pb-port-y, 0px) - 3px);
-  border-radius: 50%;
-  pointer-events: none;
+  /* 尾部外框轻微投影：轮廓与底图拉开层次，保持气泡浮起的质感 */
+  filter: drop-shadow(0 1px 1.4px rgba(20, 40, 70, 0.24));
 }
 
-.pin-bubble.has-leader::before {
-  border: 2px solid var(--pin, #0f3d91);
-  background: #fff;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.95),
-    0 0 5px 1px var(--pin, #0f3d91);
+/* 外晕：比外框更宽一档的主题色低透明度描边，衬在主描边下，使延伸轮廓更醒目 */
+.pin-bubble-tail .pin-tail-halo {
+  fill: none;
+  stroke: var(--pin, #0f3d91);
+  stroke-width: calc(var(--pb-border, 1.2px) + 2.6px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.24;
 }
 
-.pin-bubble.has-leader::after {
-  border: 1.2px solid var(--pin, #0f3d91);
-  animation: pin-port-pulse 2.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
-  animation-delay: var(--pb-pulse-delay, 0s);
-  will-change: transform, opacity;
+.pin-bubble-tail .pin-tail-fill {
+  fill: #fff;
+  stroke: none;
 }
 
-@keyframes pin-port-pulse {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.75;
-  }
-  60% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pin-bubble.has-leader::after {
-    animation: none;
-    opacity: 0.4;
-    transform: scale(1.2);
-  }
+.pin-bubble-tail .pin-tail-stroke {
+  fill: none;
+  stroke: #d0d5dd;
+  stroke-width: var(--pb-border, 1.2px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* 连线本体与靠气泡一端的主题色强调段（SVG，压在气泡下方） */

@@ -1,5 +1,6 @@
 import { LIVE_DEVICE_LEGEND, type LiveShape } from './liveRoads'
 import { bubbleParts } from './bubbleText'
+import { bubbleTailGeo } from './bubbleTail'
 import { DEVICE_MARKER_OUTLINE_RATIO } from './roadBand'
 
 /**
@@ -27,13 +28,9 @@ export const PIN_BUBBLE_CSS = {
   /** 连线靠气泡一端的主题色强调段（页面 .pin-link-accent 同口径） */
   leaderAccentWidth: 2.2,
   leaderAccentLength: 8,
-  /** 连线接入点的高亮接点（页面 .pin-bubble.has-leader 同口径） */
-  portRadius: 3,
-  portStroke: 2,
-  portOffset: 1.2,
-  /** 气泡内侧弧形填充（页面 .pin-bubble-arc 同口径：圆心在内边框接点，被气泡内轮廓裁切） */
-  arcRadius: 9,
-  arcOpacity: 0.2,
+  /** 尾形外框的主题色外晕（页面 .pin-tail-halo 同口径）：比外框加宽一档、低透明度 */
+  tailHaloWidth: 2.6,
+  tailHaloOpacity: 0.24,
   borderColor: '#D0D5DD',
   bg: '#ffffff',
   text: '#000000',
@@ -201,8 +198,8 @@ export interface PinCalloutPaint extends PinCalloutRect {
  * 画一个页面 .pin-bubble 同款气泡（可选带黑色引线）：
  * 浅灰外框 1.2px + 白底 + 圆角 5 + 轻阴影；标题黑色（400 普通 / 700 高亮），
  * 副标题黑色整行 700；两行行高 12，整体在最小高 30 内垂直居中。
- * 带引线时同步绘制页面同款的连线接入点高亮接点、气泡内侧小弧形填充
- * 以及靠气泡一端的主题色强调段。
+ * 带引线时交汇处用同色外框顺延出尾形轮廓包住连线（与页面 .pin-bubble-tail 共用路径），
+ * 并同步尾尖外的主题色强调段；交汇处不画圆点、气泡内侧不另画圆弧填充。
  */
 export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutPaint): void {
   const ui = args.ui ?? 1
@@ -219,18 +216,25 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
     const dx = args.leader.x2 - args.leader.x1
     const dy = args.leader.y2 - args.leader.y1
     const len = Math.hypot(dx, dy)
-    if (len <= 0.5) return null
+    const lenCss = len / ui
+    if (lenCss <= 0.5) return null
     const ux = dx / len
     const uy = dy / len
-    return {
-      x1: args.leader.x1,
-      y1: args.leader.y1,
-      ux,
-      uy,
-      len,
-      cx: args.leader.x1 + ux * c.portOffset * ui,
-      cy: args.leader.y1 + uy * c.portOffset * ui,
-    }
+    // 尾形外框几何与页面共用：换回未缩放的 CSS 像素坐标系（相对气泡外框左上角）
+    const tail = bubbleTailGeo({
+      w: args.w / ui,
+      h: args.h / ui,
+      border: c.border,
+      radius: c.radius,
+      leader: {
+        x1: (args.leader.x1 - args.x) / ui,
+        y1: (args.leader.y1 - args.y) / ui,
+        x2: (args.leader.x2 - args.x) / ui,
+        y2: (args.leader.y2 - args.y) / ui,
+      },
+    })
+    if (!tail) return null
+    return { x1: args.leader.x1, y1: args.leader.y1, ux, uy, len, lenCss, tail }
   })()
 
   if (args.leader && geo) {
@@ -242,14 +246,18 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
     ctx.moveTo(args.leader.x1, args.leader.y1)
     ctx.lineTo(args.leader.x2, args.leader.y2)
     ctx.stroke()
-    // 靠气泡一端叠一段主题色强调线，与气泡上的高亮接点衔接
-    const accentLen = Math.min(geo.len, c.leaderAccentLength * ui)
-    ctx.strokeStyle = accent
-    ctx.lineWidth = c.leaderAccentWidth * ui
-    ctx.beginPath()
-    ctx.moveTo(geo.x1, geo.y1)
-    ctx.lineTo(geo.x1 + geo.ux * accentLen, geo.y1 + geo.uy * accentLen)
-    ctx.stroke()
+    // 靠气泡一端叠一段主题色强调线：从尾尖起画（尾形内部由白底盖住），长度仍不超过设定值
+    const accentLen = Math.min(Math.max(0, geo.lenCss - geo.tail.length), c.leaderAccentLength) * ui
+    if (accentLen > 0.4 * ui) {
+      const tipX = args.x + geo.tail.tip.x * ui
+      const tipY = args.y + geo.tail.tip.y * ui
+      ctx.strokeStyle = accent
+      ctx.lineWidth = c.leaderAccentWidth * ui
+      ctx.beginPath()
+      ctx.moveTo(tipX, tipY)
+      ctx.lineTo(tipX + geo.ux * accentLen, tipY + geo.uy * accentLen)
+      ctx.stroke()
+    }
     ctx.restore()
   }
 
@@ -265,32 +273,6 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
   ctx.fill()
   ctx.restore()
 
-  // 气泡内侧弧形填充：与页面 .pin-bubble-arc 一致，圆心在内边框接点，
-  // 由气泡内边框轮廓与内圆角统一裁切 —— 直边贴合、角部自然填满圆角，与边框无缝衔接
-  if (geo) {
-    const R = c.arcRadius * ui
-    const arcX = geo.x1 - geo.ux * border
-    const arcY = geo.y1 - geo.uy * border
-    const innerW = Math.max(0, args.w - border * 2)
-    const innerH = Math.max(0, args.h - border * 2)
-    const innerRadius = Math.max(0, radius - border)
-    ctx.save()
-    roundRectPath(ctx, args.x + border, args.y + border, innerW, innerH, innerRadius)
-    ctx.clip()
-    ctx.globalAlpha = c.arcOpacity
-    ctx.fillStyle = accent
-    ctx.beginPath()
-    ctx.arc(arcX, arcY, R, 0, Math.PI * 2)
-    ctx.fill()
-    // 弧形边缘加一圈同透明度细线，与页面 .pin-bubble-arc 的内描边一致
-    ctx.beginPath()
-    ctx.arc(arcX, arcY, R - 0.5 * ui, 0, Math.PI * 2)
-    ctx.lineWidth = 1 * ui
-    ctx.strokeStyle = accent
-    ctx.stroke()
-    ctx.restore()
-  }
-
   // 浅灰色外框
   ctx.save()
   ctx.strokeStyle = c.borderColor
@@ -299,23 +281,37 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
   ctx.stroke()
   ctx.restore()
 
-  // 连线接入点高亮接点：白芯 + 主题色粗环 + 柔光，圆心沿连线方向略微外移，不压文字
+  // 交汇处尾形外框：与页面 .pin-bubble-tail 同口径（外晕 + 白底盖住原边框尾根段 + 同色同宽描边）
   if (geo) {
-    const r = c.portRadius * ui
+    const tail = geo.tail
     ctx.save()
-    ctx.shadowColor = accent
-    ctx.shadowBlur = 5 * ui
-    ctx.fillStyle = c.bg
-    ctx.beginPath()
-    ctx.arc(geo.cx, geo.cy, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
+    ctx.translate(args.x, args.y)
+    ctx.scale(ui, ui)
+    // 主题色外晕
     ctx.save()
     ctx.strokeStyle = accent
-    ctx.lineWidth = c.portStroke * ui
-    ctx.beginPath()
-    ctx.arc(geo.cx, geo.cy, r - (c.portStroke * ui) / 2, 0, Math.PI * 2)
-    ctx.stroke()
+    ctx.globalAlpha = c.tailHaloOpacity
+    ctx.lineWidth = c.border + c.tailHaloWidth
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke(new Path2D(tail.stroke))
+    ctx.restore()
+    // 白底 + 轻阴影
+    ctx.save()
+    if (args.shadow !== false) {
+      ctx.shadowColor = 'rgba(20, 40, 70, 0.24)'
+      ctx.shadowBlur = 1.4 * ui
+      ctx.shadowOffsetY = 1 * ui
+    }
+    ctx.fillStyle = c.bg
+    ctx.fill(new Path2D(tail.fill))
+    ctx.restore()
+    // 浅灰描边
+    ctx.strokeStyle = c.borderColor
+    ctx.lineWidth = c.border
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke(new Path2D(tail.stroke))
     ctx.restore()
   }
 
