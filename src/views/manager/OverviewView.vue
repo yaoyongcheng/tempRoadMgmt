@@ -10,7 +10,7 @@ import { useOverviewViewStore, type ShiftId } from '@/stores/overviewView'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { fetchOverview } from '@/api/service'
-import type { OverviewApplicationVO, OverviewVO } from '@/api/vo'
+import type { OverviewApplicationVO, OverviewRoadVO, OverviewVO } from '@/api/vo'
 import {
   addDays,
   compactBubbleRange,
@@ -225,16 +225,35 @@ const sitePendingCount = computed(() => summary.value.sitePending ?? 0)
  * 显示范围只影响「怎么画」，不影响查询：接口仍按申请时段取全量。
  *   - 全部占道：所有路段 + 点位 + 气泡
  *   - 冲突占道：只留冲突路段，并正常显示这些路段上的点位与气泡
- *   - 仅显示道路：不画点位与气泡，且不包含冲突路段（冲突路段回到不占道底色）
+ *   - 仅显示道路：不画点位与气泡，只看道路着色（冲突路段也要画出来）
  */
-const visibleRoads = computed(() => {
-  if (focus.value === 'conflict') return roads.value.filter((item) => item.tone === 'conflict')
-  if (focus.value === 'roads') return roads.value.filter((item) => item.tone !== 'conflict')
-  return roads.value
-})
+const visibleRoads = computed(() =>
+  focus.value === 'conflict'
+    ? roads.value.filter((item) => item.tone === 'conflict')
+    : roads.value,
+)
+
+/** 单据在这条路段上是否按全幅占道：优先看路段车辆行，老单据没有车辆行再看单据幅别 */
+function appIsFullWidth(item: OverviewApplicationVO): boolean {
+  const stops = item.stops ?? []
+  if (stops.length) return stops.some((stop) => stop.occupyType === 'FULL')
+  return item.occupyType === 'FULL'
+}
+
+/**
+ * 路段在地图上的实际着色：
+ * 冲突只表示多张单在同一时段/路段撞车，不改变占道幅别本身。
+ * 「全部占道 / 仅显示道路」里冲突路段不再涂紫，而是按单子中车辆的全幅 / 半幅着色
+ * （有全幅即红，否则半幅黄）；只有「冲突占道」档保留紫色，方便一眼定位冲突。
+ */
+function displayTone(road: OverviewRoadVO): RoadTone {
+  if (road.tone !== 'conflict') return road.tone
+  if (focus.value === 'conflict') return 'conflict'
+  return (road.applications ?? []).some(appIsFullWidth) ? 'full' : 'half'
+}
 
 const colors = computed<Record<string, RoadTone>>(() =>
-  Object.fromEntries(visibleRoads.value.map((road) => [road.featureId, road.tone])),
+  Object.fromEntries(visibleRoads.value.map((road) => [road.featureId, displayTone(road)])),
 )
 
 /** 仅显示道路：点位与气泡一起收掉，只看底色 */
@@ -372,7 +391,7 @@ const markers = computed(() =>
  * 气泡显示口径：
  *   全部占道 —— 所有点位的气泡一起铺出来（设计稿要求一眼看全）
  *   冲突占道 —— 只画冲突路段及其点位、气泡
- *   仅显示道路 —— 不画点位也不画气泡，且不包含冲突路段
+ *   仅显示道路 —— 不画点位也不画气泡，只看道路着色
  */
 const bubbleList = computed(() =>
   mapPoints.value.map((point) => ({
@@ -620,7 +639,7 @@ function monthDayText(iso: string): string {
           @view-change="onViewChange"
         />
 
-        <!-- 仅显示道路：全幅 / 半幅 / 不占道（不含占道冲突）；其余档位显示六类车型图例，与实时地图「全部占道」一致 -->
+        <!-- 仅显示道路：全幅 / 半幅 / 不占道（冲突路段也按全/半幅着色，因此不单列冲突色）；其余档位显示六类车型图例，与实时地图「全部占道」一致 -->
         <div v-if="focus === 'roads'" ref="legendEl" class="vehicle-legend map-legend live-legend">
           <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
           <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
