@@ -1624,11 +1624,38 @@ input[type='range'] {
   gap: 6px;
 }
 
+/* 极窄屏（320px）车辆行放不下时，让「全幅 / 半幅」整组换到第二行靠右，不横向溢出 */
+.stop-pair {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/*
+ * 车辆类型下拉：
+ * iOS 18 原生 select 会在框内再塞一层内边距和系统箭头，固定 88px 时「登高车」会被裁成「登高:」。
+ * 这里关掉原生外观、自己画箭头，宽度按 3 个汉字 + 箭头稳定预留，padding-right 留给箭头，
+ * 字号固定 17px（≥16px，聚焦不会触发 iOS 自动放大），超长车型名用省略号收尾。
+ */
 .stop-pair select.stop-type {
-  width: 88px;
   flex: none;
+  width: 100px;
+  min-width: 100px;
   min-height: 32px;
-  padding: 2px 4px;
+  padding: 2px 22px 2px 8px;
+  font-size: 17px;
+  line-height: 1.2;
+  text-align: left;
+  color: var(--text, #1e2a44);
+  background-color: #f4f7fb;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b98ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 9px 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /*
