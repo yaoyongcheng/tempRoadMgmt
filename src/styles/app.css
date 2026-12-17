@@ -1194,9 +1194,16 @@ input[type='range'] {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* 抽屉收起后露出的区域与地图底色一致，像地图延伸出去的底 */
   position: relative;
   background: #edeff2;
+}
+
+/* 选道页地图窗口长开后的延伸区域与底图灰色一致（底图自身外圈就是 #E5E5E5），不留色差分层 */
+.pick-work {
+  background: #e5e5e5;
+}
+.pick-work .map-stage {
+  background: #e5e5e5;
 }
 
 /*
@@ -1211,6 +1218,24 @@ input[type='range'] {
   min-height: 0;
   border-radius: 0;
   position: relative;
+}
+
+/*
+ * 选道页地图窗口随抽屉上下联动：吸附切换时与面板用同一条 height 过渡曲线，
+ * 窗口底边始终贴着抽屉顶边，被遮挡的地图区域平滑显示 / 隐藏，不闪底色；
+ * 手指拖动期间关掉过渡，窗口实时跟手。
+ */
+.pick-work .map-stage {
+  transition: height 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: height;
+}
+.pick-work .map-stage.is-dragging {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pick-work .map-stage {
+    transition: none;
+  }
 }
 
 .pick-work.is-full .map-stage,

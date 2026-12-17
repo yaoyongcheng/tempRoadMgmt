@@ -7,7 +7,7 @@ import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
-import { useMapSheet } from '@/composables/useMapSheet'
+import { SHEET_PEEK_H, useMapSheet } from '@/composables/useMapSheet'
 import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } from '@/utils/form'
 import { roadLengthM } from '@/utils/format'
 import { occupyRoadColor, roadPaletteColor, stopTitle } from '@/utils/occupyView'
@@ -117,10 +117,25 @@ const {
   onGrabClick,
 } = useMapSheet(workEl)
 
-/** 地图区域高度：固定为首屏可见高度（容器高 - 第一级抽屉高），脱离抽屉高度变化 */
+/**
+ * 地图窗口高度：始终占满抽屉上方区域（容器高 - 当前抽屉高）。
+ * 抽屉移到最底端时窗口向下长开占满空出来的区域，但内容排版高度不跟着变。
+ */
 const mapStageH = computed(() => {
   if (!workH.value) return 0
+  return mapFull.value ? workH.value : Math.max(0, workH.value - panelH.value)
+})
+
+/** 地图内容排版高度：锁定为第一级抽屉时的窗口高度，位置 / 缩放 / 气泡不随抽屉移动 */
+const mapLayoutH = computed(() => {
+  if (!workH.value) return 0
   return mapFull.value ? workH.value : Math.max(0, workH.value - openH.value)
+})
+
+/** 抽屉收到底端时地图窗口的最大高度：长开的多余区域允许用户拖动地图进入 */
+const mapPanH = computed(() => {
+  if (!workH.value) return 0
+  return mapFull.value ? workH.value : Math.max(0, workH.value - SHEET_PEEK_H)
 })
 
 /**
@@ -767,7 +782,11 @@ function leaveToBack(): void {
 <template>
   <AppShell title="选择占道位置" :back="back" :back-fixed="managerMode" flush bare>
     <div ref="workEl" :class="mapFull ? 'pick-work is-full' : 'pick-work'">
-      <div class="map-stage" :style="mapStageH ? { height: mapStageH + 'px' } : undefined">
+      <div
+        class="map-stage"
+        :class="{ 'is-dragging': panelDragging }"
+        :style="mapStageH ? { height: mapStageH + 'px' } : undefined"
+      >
         <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
         <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
           {{ mapFull ? '退出全屏' : '全屏' }}
@@ -780,6 +799,8 @@ function leaveToBack(): void {
           :markers="markers"
           :point-bubbles="pointBubbles"
           :active-marker-id="activeMarkerId"
+          :layout-height="mapLayoutH"
+          :pan-height="mapPanH"
           :tap-locked="mapFull"
           :show-reset="false"
           @road-click="onRoadClick"

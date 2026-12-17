@@ -99,6 +99,20 @@ const props = withDefaults(
      * 只有地图内确实排不下时才走 fallbackBounds 溢出。
      */
     bottomInset?: number
+    /**
+     * 地图内容排版用的固定视口高度（px），0 = 跟随容器高度。
+     *
+     * 选道页抽屉收起时地图窗口会向下长开占满抽屉上方区域，但地图内容
+     * （底图、标注、点位、气泡）必须按首屏高度排版：位置、比例都不随抽屉移动。
+     * 这里只冻住排版高度，DOM 高度仍随地图窗口变化，交互区域随之变大。
+     */
+    layoutHeight?: number
+    /**
+     * 地图窗口长开后允许拖动覆盖的最大高度（px），0 = 用当前排版高度。
+     * 抽屉收起后地图窗口占满抽屉上方区域：1 倍时地图可在这段多出来的高度里拖动，
+     * 放大后平移也按整个窗口范围限位，不会拖出空白。
+     */
+    panHeight?: number
   }>(),
   {
     selectedIds: () => [],
@@ -124,6 +138,8 @@ const props = withDefaults(
     resetAlign: 'left-bottom',
     initialView: null,
     bottomInset: 0,
+    layoutHeight: 0,
+    panHeight: 0,
   },
 )
 
@@ -176,9 +192,17 @@ const svgRef = ref<SVGSVGElement | null>(null)
 const tf = reactive({ x: 0, y: 0, s: 1 })
 /** 底图与要素两层共用同一个变换，保证图形与命中判定同源 */
 const mapTransform = computed(() => `translate(${tf.x}px, ${tf.y}px) scale(${tf.s})`)
+/** 视口内满铺：容器可向下长开，底图 / 要素两层按锁定高度排版（--map-layout-h） */
+const viewportStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = { aspectRatio: `${viewBoxSize.value.w} / ${viewBoxSize.value.h}` }
+  if (props.layoutHeight > 0) style['--map-layout-h'] = `${Math.round(props.layoutHeight)}px`
+  return style
+})
 const dragging = ref(false)
 /** 视口像素尺寸，ResizeObserver 维护；缩放锚点与拖拽边界都以它为基准 */
 const viewportBox = reactive({ w: 320, h: 320 })
+/** 容器当前真实高度（窗口向下长开时大于排版高度）：只用于手势与气泡可视边界 */
+const domH = ref(0)
 const pointers = new Map<number, { x: number; y: number }>()
 const gesture = {
   lastDist: 0,
@@ -261,6 +285,22 @@ const viewBoxValue = computed(() => {
 })
 
 const viewBoxSize = computed(() => ({ w: viewBoxValue.value.w, h: viewBoxValue.value.h }))
+
+/** 用户是否已自己平移/缩放过地图（抽屉升降不算）：只有用户动过视图，气泡才按长开后的窗口排版 */
+const viewUserMoved = computed(() => tf.x !== 0 || tf.y !== 0 || Math.abs(tf.s - 1) > 0.0005)
+
+/** 平移可用高度：指定 panHeight 时覆盖整个长开窗口，否则就是排版高度 */
+function panViewH(): number {
+  const base = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  return Math.max(base, props.panHeight > 0 ? props.panHeight : base)
+}
+
+/** 点位气泡排版用的可视高度：抽屉移动时锁定首屏高度，用户拖动/缩放后才用长开后的窗口高度 */
+const bubbleVh = computed(() => {
+  const base = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  if (props.layoutHeight > 0 && viewUserMoved.value) return Math.max(base, panViewH())
+  return base
+})
 
 /** 视口尺寸比：底图统一按 400 宽设计，字号 / 角标都以此换算，屏幕越大字越清楚 */
 const unit = computed(() => viewBoxSize.value.w / 400)
@@ -1016,7 +1056,7 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
   if (!props.pointBubbles.length || !markerViews.value.length) return []
   const { k, padX, padY } = bldBase.value
   const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
-  const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  const vh = bubbleVh.value
   // 地图上的复位 / 缩放控件：作为硬避让区交给排版，气泡绝不压到按钮上（文字不被控件挡住）
   const host = viewport.value?.getBoundingClientRect()
   const avoid: BubbleRect[] = []
@@ -1163,7 +1203,7 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
  */
 const pinOverflow = computed(() => {
   const vw = viewportBox.w > 0 ? viewportBox.w : viewBoxSize.value.w
-  const vh = viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h
+  const vh = Math.max(viewportBox.h > 0 ? viewportBox.h : viewBoxSize.value.h, domH.value || 0)
   return pinBubbleViews.value.some(
     (item) => item.left < -0.5 || item.top < -0.5 || item.left + item.w > vw + 0.5 || item.top + item.h > vh + 0.5,
   )
@@ -1189,13 +1229,24 @@ function clampScale(value: number): number {
 
 function clamp(next: { x: number; y: number; s: number }): { x: number; y: number; s: number } {
   const s = clampScale(next.s)
-  // 回到 1 倍就完全归位，避免浮点残留导致画面轻微错位
-  if (s <= 1.0005) return { s: 1, x: 0, y: 0 }
-  // 放大后内容边界必须始终盖住视口：x ∈ [w-w*s, 0]
+  const panH = panViewH()
+  // 1 倍：横向完全贴合，纵向若地图窗口向下长开（panH > 排版高度），
+  // 内容可在多出来的这段高度里上下拖动，但仍允许停留在首屏原位（不强制移动）。
+  if (s <= 1.0005) {
+    if (panH > viewportBox.h + 0.5) {
+      return { s: 1, x: 0, y: Math.min(panH - viewportBox.h, Math.max(0, next.y)) }
+    }
+    // 回到 1 倍就完全归位，避免浮点残留导致画面轻微错位
+    return { s: 1, x: 0, y: 0 }
+  }
+  // 放大后内容边界限制在窗口范围内：能覆盖时盖满不露白边，覆盖不了时可在剩余高度里滑动
+  const contentH = viewportBox.h * s
+  const minY = Math.min(0, panH - contentH)
+  const maxY = Math.max(0, panH - contentH)
   return {
     s,
     x: Math.min(0, Math.max(viewportBox.w - viewportBox.w * s, next.x)),
-    y: Math.min(0, Math.max(viewportBox.h - viewportBox.h * s, next.y)),
+    y: Math.min(maxY, Math.max(minY, next.y)),
   }
 }
 
@@ -1895,7 +1946,10 @@ onMounted(() => {
   syncViewport = (): void => {
     // clientWidth/Height 在 iOS 上是小数，取整后再用于排版：气泡收边不会差半个像素被圆角切到
     viewportBox.w = Math.round(host.clientWidth)
-    viewportBox.h = Math.round(host.clientHeight)
+    domH.value = Math.round(host.clientHeight)
+    // 指定 layoutHeight 时排版按固定高度走：地图窗口向下长开时内容不重排、不位移
+    viewportBox.h =
+      props.layoutHeight > 0 ? Math.round(props.layoutHeight) : Math.round(host.clientHeight)
     // 容器尺寸变了（旋屏、键盘收起），已放大的视图重新夹到合法范围
     if (zoomed.value) apply({ ...tf })
   }
@@ -1936,6 +1990,18 @@ onMounted(() => {
 watch(
   () => map.viewBox,
   () => restoreView(),
+)
+
+/*
+ * 排版高度切换（如全屏 / 退出全屏）后重新同步视口基准；
+ * 抽屉拖动不会改 layoutHeight，因此不会触发这里，地图内容保持不动。
+ */
+watch(
+  () => props.layoutHeight,
+  () => {
+    syncViewport?.()
+  },
+  { flush: 'post' },
 )
 
 onBeforeUnmount(() => {
@@ -1986,7 +2052,7 @@ defineExpose({ reset, getView })
       ref="viewport"
       class="map-viewport"
       :class="{ 'is-live': interactive, 'is-dragging': dragging, 'is-bubble-overflow': pinOverflow }"
-      :style="{ aspectRatio: `${viewBoxSize.w} / ${viewBoxSize.h}` }"
+      :style="viewportStyle"
       :data-zoom-zone="interactive ? 'map' : undefined"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
