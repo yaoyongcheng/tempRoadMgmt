@@ -1316,7 +1316,8 @@ position:absolute;
 left:24px;
 right:24px;
 bottom:88px;
-z-index:40;
+/* 必须压过底部抽屉浮层（.pick-panel / .sheet-panel z-index:80），点道路等操作的提示语不能被抽屉盖住 */
+z-index:120;
 background:#162030eb;
 color:#fff;
 text-align:center;
