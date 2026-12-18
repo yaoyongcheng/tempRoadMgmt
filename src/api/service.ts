@@ -1,6 +1,7 @@
 import type { Role } from '@/types'
 import { request } from './http'
 import type {
+  ApplicationBatchVO,
   ApplicationDetailVO,
   ApplicationSummaryVO,
   ConflictGroupVO,
@@ -8,8 +9,10 @@ import type {
   LoginVO,
   LiveMapVO,
   MetaVO,
+  OverviewBundleVO,
   OverviewVO,
   PageResult,
+  ReasonHistoryVO,
   SiteMapVO,
   UserVO,
   WorkbenchSummaryVO,
@@ -38,6 +41,17 @@ export function updateProfile(input: { name: string; unit: string; phone: string
   return request<UserVO>('/profile', { method: 'PUT', body: input })
 }
 
+// ---------------- 申请原因历史（按用户） ----------------
+/** 服务端保存的当前用户最近使用原因（最新在前，最多 5 条） */
+export function fetchReasonHistory(): Promise<ReasonHistoryVO> {
+  return request<ReasonHistoryVO>('/reason-history')
+}
+
+/** 把浏览器本地旧历史合并到服务端（仅首次升级迁移时调用） */
+export function syncReasonHistory(items: string[]): Promise<ReasonHistoryVO> {
+  return request<ReasonHistoryVO>('/reason-history/sync', { method: 'POST', body: { items } })
+}
+
 // ---------------- 字典 / 地图 ----------------
 export function fetchMeta(): Promise<MetaVO> {
   return request<MetaVO>('/meta')
@@ -54,6 +68,27 @@ export function fetchOverview(params: {
   showConflict?: boolean
 }): Promise<OverviewVO> {
   return request<OverviewVO>('/map/overview', {
+    query: {
+      date: params.date,
+      startTime: params.startTime,
+      endTime: params.endTime,
+      showConflict: params.showConflict,
+    },
+  })
+}
+
+/**
+ * 占道总图首屏批量接口：一次返回 { overview, site, meta }，
+ * 三个字段分别与 `/map/overview`、`/map/site`、`/meta` 的 data 同构。
+ * 旧接口保持不变，其他页面仍可各自调用。
+ */
+export function fetchOverviewBundle(params: {
+  date: string
+  startTime: string
+  endTime: string
+  showConflict?: boolean
+}): Promise<OverviewBundleVO> {
+  return request<OverviewBundleVO>('/map/overview-bundle', {
     query: {
       date: params.date,
       startTime: params.startTime,
@@ -93,12 +128,17 @@ export interface ListParams {
   size?: number
   /**
    * 排序口径：
-   * - `OCCUPY_START_DESC` 占道时间开始时刻倒序（越晚开始越靠前，审批/申请列表用）
-   * - `OCCUPY_START_ASC`  占道时间开始时刻正序（待审批列表用）
+   * - `OCCUPY_START_DESC` 占道时段开始时刻倒序（越晚开始越靠前，审批/申请列表用）
+   * - `OCCUPY_START_ASC`  占道时段开始时刻正序（待审批列表用）
    * - `UPDATED_DESC` 更新时间倒序（后端默认）、`SUBMIT_ASC` 提交时间正序、
    *   `APPLY_DATE_ASC` 与 OCCUPY_START_ASC 同义（保留兼容）
    */
   sort?: 'UPDATED_DESC' | 'SUBMIT_ASC' | 'APPLY_DATE_ASC' | 'OCCUPY_START_ASC' | 'OCCUPY_START_DESC'
+  /**
+   * 仅审批列表「待审批」档使用：隐藏申请时段已经结束的待审批 / 预审批单，
+   * 过期的单子仍可在「全部」档查看；不传时行为与旧接口一致。
+   */
+  excludeExpiredPending?: boolean
 }
 
 export function listApplications(params: ListParams = {}): Promise<PageResult<ApplicationSummaryVO>> {
@@ -113,6 +153,7 @@ export function listApplications(params: ListParams = {}): Promise<PageResult<Ap
       page: params.page ?? 0,
       size: params.size ?? 50,
       sort: params.sort,
+      excludeExpiredPending: params.excludeExpiredPending,
     },
   })
 }
@@ -121,6 +162,26 @@ export function listApplications(params: ListParams = {}): Promise<PageResult<Ap
 export function getApplication(id: string, scope?: ListScope): Promise<ApplicationDetailVO> {
   return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}`, {
     query: scope ? { scope } : undefined,
+  })
+}
+
+/**
+ * 按 id 批量取单据详情：返回成功项与失败原因（单张失败不影响其它）。
+ * 最多 100 个 id；单张的归属校验、错误码与 message 与 `getApplication` 一致。
+ */
+export function fetchApplicationBatch(ids: string[]): Promise<ApplicationBatchVO> {
+  return request<ApplicationBatchVO>('/applications/batch', {
+    query: { ids: ids.join(',') },
+  })
+}
+
+/**
+ * 按申请日期批量取开放单据详情（待审批 / 预审批 / 已审批，每天最多 50 条）。
+ * 一次请求替代「按日查列表 → 逐单查详情」的 N+1，最多 14 个日期。
+ */
+export function fetchApplicationDayDetails(dates: string[]): Promise<ApplicationBatchVO> {
+  return request<ApplicationBatchVO>('/applications/day-details', {
+    query: { dates: dates.join(',') },
   })
 }
 

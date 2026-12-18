@@ -33,7 +33,10 @@
 html,
 body {
   height: 100%;
-  height: 100dvh;
+  overflow: hidden;
+  /* 锁死浏览器「文字自动放大」与页面整体缩放：内容尺寸固定，不随系统字号 / 视口拉伸 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   /*
    * 根节点再收一道 pinch-zoom：没有「只禁捏合」的关键字，只能靠 pan-x pan-y。
    * 它和上面每个元素的 manipulation 取交集 —— 双击由 manipulation 关掉，
@@ -293,12 +296,19 @@ input[type='range'] {
   word-break: break-word;
 }
 
+/* 轻提示只做展示，不吃点击：避免提示出现的两秒内盖住底部浮动按钮 */
+.toast {
+  pointer-events: none;
+}
+
 /* PWA 新版本提示条 */
 .update-banner {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--tab) + 12px + env(safe-area-inset-bottom));
+  /* 抬到「新建占道申请」浮动按钮之上：原来与 FAB 同一高度，出现更新提示时
+     会把 FAB 整块盖住，旧版本手机上点「新建占道申请」完全没反应 */
+  bottom: calc(var(--tab) + 68px + env(safe-area-inset-bottom));
   z-index: 45;
   display: flex;
   align-items: center;
@@ -473,24 +483,6 @@ input[type='range'] {
   overflow: hidden;
 }
 
-/*
- * 极端窄屏 / 超密点位：地图内排不下时允许气泡落到地图范围外（整屏）。
- * 取消裁剪并抬高层级，保证地图外的气泡文字完整可见，不被头部卡片压住。
- */
-.chip-layer.is-overflow {
-  overflow: visible;
-  z-index: 3;
-}
-
-.map-viewport.is-bubble-overflow {
-  overflow: visible;
-  z-index: 4;
-}
-
-.overview-map.overview-stage:has(.map-viewport.is-bubble-overflow) {
-  overflow: visible;
-}
-
 .map-chip {
   position: absolute;
   display: flex;
@@ -513,11 +505,11 @@ input[type='range'] {
  * 行高与字体度量差半个像素时最后一行就会被切掉一截（Android 上看不出来，iOS 上很明显）。
  * 同理加上 text-size-adjust: 100%，避免系统「文字大小」把 9~10px 的小字放大后撑破气泡。
  */
-/* 气泡外框统一浅灰色（不再按车型/路段着色），信息层次全靠文字字重与颜色区分 */
+/* 气泡外框统一蓝色，信息层次靠文字字重与颜色区分 */
 .map-bubble {
   position: absolute;
   box-sizing: border-box;
-  border: 1.2px solid #d0d5dd;
+  border: 1.2px solid #3b7cff;
   border-radius: 6px;
   background: #fff;
   padding: 4px 8px;
@@ -525,7 +517,6 @@ input[type='range'] {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  box-shadow: 0 1px 4px rgba(20, 40, 70, 0.12);
 }
 
 .map-bubble .bubble-title {
@@ -587,11 +578,15 @@ input[type='range'] {
   flex-direction: column;
   justify-content: center;
   gap: 0;
-  /* 吃掉指针事件：气泡常显后，点气泡不应穿透到地图上又加进一条路段 */
-  pointer-events: auto;
+  /*
+   * 不拦截指针事件：手指落在气泡上同样可以拖动 / 捏合地图；
+   * 点击由地图容器统一按屏幕矩形判定（SiteMapView.hitPinBubble），
+   * 避免穿透到下方路段被误判成点路 / 误加路段。
+   */
+  pointer-events: none;
   padding: 1px 2px;
-  /* 气泡外框统一浅灰色（不再按车型着色） */
-  border: 1.2px solid #d0d5dd;
+  /* 气泡外框统一蓝色（不再按车型 / 主题色着色） */
+  border: 1.2px solid #3b7cff;
   border-radius: 5px;
   background: #fff;
   /* 不裁切：iOS 上圆角 + 圆角裁切会把第二行的下缘切掉 */
@@ -600,13 +595,13 @@ input[type='range'] {
   text-size-adjust: 100%;
   /* 独立层叠上下文：连接点高亮可压在气泡边框上方、文字下方，不影响相邻气泡 */
   isolation: isolate;
-  box-shadow: 0 2px 6px rgba(20, 40, 70, 0.16);
+  /* 不加 box-shadow：iOS Safari 拖动时移动中的气泡投影会残留鬼影 */
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 /*
  * 气泡内文字统一黑色：申请单位 / 车型 / 辆数常规字重（400），
- * 「幅别 / 时间 / 倒计时」等 .is-hl 片段加粗（700），颜色同样为黑色；外框统一浅灰。
+ * 「幅别 / 时间 / 倒计时」等 .is-hl 片段加粗（700），颜色同样为黑色；外框统一蓝色。
  */
 .pin-bubble .pin-bubble-title {
   display: block;
@@ -672,19 +667,20 @@ input[type='range'] {
   line-height: 10px;
 }
 
-/* 溢出到地图外的气泡只负责展示：不拦截点击，避免挡住地图上方的筛选 / 时段控件 */
-.pin-bubble.is-outside {
-  pointer-events: none;
+
+/*
+ * 带连线的气泡：气泡框与尾角合成一条完整闭合轮廓（见 .pin-bubble-tail），
+ * 圆角矩形边框在尾根处与尾角曲线切线连续，没有拼接折角；
+ * 关闭 CSS 边框并交给轮廓 SVG 统一画蓝色描边，避免两段描边在尾根处错位。
+ */
+.pin-bubble.has-leader {
+  border-color: transparent;
 }
 
 /*
- * 带连线的气泡：在连线交汇处用气泡外框顺延出的尾形轮廓包住接入点（见 .pin-bubble-tail），
- * 交汇处不画圆点、气泡内侧不另画圆弧填充，使气泡外框与连线衔接自然、层级清晰。
- */
-/*
- * 连线交汇处的尾形外框（参考对话气泡）：气泡边框在接入点顺延成一小段尾形轮廓把连线包住。
- * - 白底填充盖住原边框横跨尾根的一段与尾形内部，描边与 .pin-bubble 外框同色同宽；
- * - SVG 以气泡外框（border-box）为坐标原点，允许溢出显示；位于气泡背景/边框之上、文字之下，
+ * 气泡框 + 平滑尾角的完整轮廓（参考对话气泡）：
+ * - 整条轮廓一条路径：白底填充 + 蓝色描边，尾角内部不再叠加主题色外晕或强调线；
+ * - SVG 以气泡外框（border-box）为坐标原点，允许溢出显示；位于气泡背景之上、文字之下，
  *   不参与布局与命中测试。
  */
 .pin-bubble-tail {
@@ -696,40 +692,23 @@ input[type='range'] {
   overflow: visible;
   pointer-events: none;
   z-index: -1;
-  /* 尾部外框轻微投影：轮廓与底图拉开层次，保持气泡浮起的质感 */
-  filter: drop-shadow(0 1px 1.4px rgba(20, 40, 70, 0.24));
+  /*
+   * 不用 CSS filter 投影：平移时尾角路径每帧都在变，iOS Safari 会缓存旧的
+   * filter 结果，表现为拖动后地图上残留一块模糊的影子。
+   */
 }
 
-/* 外晕：比外框更宽一档的主题色低透明度描边，衬在主描边下，使延伸轮廓更醒目 */
-.pin-bubble-tail .pin-tail-halo {
-  fill: none;
-  stroke: var(--pin, #0f3d91);
-  stroke-width: calc(var(--pb-border, 1.2px) + 2.6px);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.24;
-}
-
-.pin-bubble-tail .pin-tail-fill {
+.pin-bubble-tail .pin-tail-outline {
   fill: #fff;
-  stroke: none;
-}
-
-.pin-bubble-tail .pin-tail-stroke {
-  fill: none;
-  stroke: #d0d5dd;
+  stroke: #3b7cff;
   stroke-width: var(--pb-border, 1.2px);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* 连线本体与靠气泡一端的主题色强调段（SVG，压在气泡下方） */
+/* 连线本体（SVG，压在气泡下方）：黑色圆头细线，尾角与气泡的连接处不高亮 */
 .pin-links .pin-link-base {
   stroke-opacity: 0.9;
-}
-
-.pin-links .pin-link-accent {
-  stroke-opacity: 0.95;
 }
 
 /* 需要加粗显示的「其他信息」（幅别、时间、倒计时）：加粗，颜色仍为黑色 */
@@ -764,6 +743,39 @@ input[type='range'] {
 }
 
 .bubble-measure .is-hl {
+  font-weight: 700;
+}
+
+/*
+ * 批量测量容器（SiteMapView.prewarmTextWidths）：一次把几十条气泡文案放进来统一读宽度，
+ * 整批只触发一次排版。样式必须与 .pin-bubble / .map-bubble 的文字度量完全一致，
+ * 否则量出来的宽度和真实渲染对不上，窄屏就会折行或裁字。
+ */
+.bubble-measure-box {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  line-height: 1;
+  letter-spacing: 0;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.bubble-measure-item {
+  display: inline-block;
+  white-space: nowrap;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.bubble-measure-item .is-hl {
   font-weight: 700;
 }
 
@@ -1198,6 +1210,27 @@ input[type='range'] {
   background: #edeff2;
 }
 
+/*
+ * 申请详情 / 审批详情：地图与信息面板都在同一条文档流里，由 .sheet-work 统一滚动。
+ * 地图在上、白色面板紧贴其下，手指上滑 / 下滑时两者一起移动；
+ * 不再用绝对定位浮层与面板内部独立滚动，避免地图与抽屉错位或互相遮挡。
+ */
+.sheet-work {
+  display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  background: #f6f8fb;
+}
+
+.sheet-work.is-full {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #edeff2;
+}
+
 /* 选道页地图窗口长开后的延伸区域与底图灰色一致（底图自身外圈就是 #E5E5E5），不留色差分层 */
 .pick-work {
   background: #e5e5e5;
@@ -1241,6 +1274,7 @@ input[type='range'] {
 .pick-work.is-full .map-stage,
 .sheet-work.is-full .map-stage {
   flex: 1;
+  height: auto;
   min-height: 0;
 }
 
@@ -1276,8 +1310,7 @@ input[type='range'] {
  * 底部信息面板：高度由 useMapSheet 按档位算成 px 写进来（peek / half / tall），
  * 拖动抓手时去掉过渡跟手，松手吸附回档位时再平滑过渡。
  */
-.pick-panel,
-.sheet-panel {
+.pick-panel {
   /* 浮在地图上方的独立抽屉层：只改自身高度，不参与地图的布局计算 */
   position: absolute;
   left: 0;
@@ -1296,24 +1329,30 @@ input[type='range'] {
   will-change: height;
 }
 
-.pick-panel.is-dragging,
-.sheet-panel.is-dragging {
+.pick-panel.is-dragging {
   transition: none;
 }
 
-/* 详情两页的抽屉固定在第一级高度：只作信息面板，不提供拖拽手势 */
-.sheet-panel.is-fixed {
+/*
+ * 详情两页的信息面板：紧贴地图下方、同处文档流，随整个页面一起滚动；
+ * 不浮层、不吸底，也不提供独立的滚动区与拖拽档位。
+ */
+.sheet-panel {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  background: #fff;
+  border-radius: 14px 14px 0 0;
+  box-shadow: none;
   transition: none;
-}
-.sheet-grab.is-fixed {
-  cursor: default;
-  touch-action: pan-y;
+  will-change: auto;
 }
 
-/* 详情两页的抽屉固定在第一级高度：只作信息面板，不提供拖拽手势 */
-.sheet-panel.is-fixed {
-  transition: none;
-}
+/* 详情两页的抓手只是面板标题：不提供拖拽手势，纵向滑动交给整页滚动 */
 .sheet-grab.is-fixed {
   cursor: default;
   touch-action: pan-y;
@@ -1392,6 +1431,9 @@ input[type='range'] {
 /* 抽屉里装的是一堆白卡片，白卡片叠在白面板上边界会糊掉：
    内容区给一层极浅的底，卡片才立得起来，面板本身仍是同样的白面 + 圆角 + 上投影。 */
 .sheet-scroll.detail-scroll {
+  flex: none;
+  min-height: 0;
+  overflow: visible;
   background: #f6f8fb;
 }
 
@@ -1845,9 +1887,9 @@ input[type='range'] {
   white-space: nowrap;
 }
 
-/* ------------------------- 申请时段 / 占道时间（设计稿 1208） ------------------------- */
+/* ------------------------- 申请时段 / 占道时段（设计稿 1208） ------------------------- */
 
-/* 申请时段周期列表：一项一个周期，结束日当天 16:00 后整项禁用 */
+/* 申请时段周期列表：一项一个周期，不再按 16:00 禁用 */
 .cycle-list {
   display: flex;
   flex-direction: column;
@@ -1891,24 +1933,157 @@ input[type='range'] {
   font-size: 15px;
 }
 
-/* 申请时段：上一行窗口「12月19日 18:00 至 12月20日 18:00」，下一行时长/截止提示 */
-.form-pick.shift-pick > span {
-  font-weight: 650;
+/* 占道总图头部：申请时段两个周期 tab + 历史 tab（沿用申请页 .apply-shift-tabs 外观） */
+.overview-head .overview-period-tabs {
+  width: 100%;
+  margin: 0 0 6px;
+  box-sizing: border-box;
 }
 
-.form-pick.shift-pick > span em {
-  font-size: 15px;
-  font-weight: 500;
-  color: #8b95a8;
-  line-height: 1.35;
+/* 三个 tab 并排时按视口等比收紧字号，窄屏（320）也能完整单行不贴边 */
+.overview-head .overview-period-tabs > button {
+  padding: 5px 1px;
 }
 
-/* 占道时间：只读长文本，允许换行，空态灰字 */
-.field-lock.span {
-  max-width: 68%;
-  font-size: 16px;
-  line-height: 1.35;
-  white-space: normal;
+.overview-head .overview-period-tabs > button b,
+.overview-head .overview-period-tabs > button em {
+  font-size: clamp(10px, calc((100vw - 24px) / 30), 13px);
+}
+
+/* 三个 tab 并排时按视口等比收紧字号，窄屏（320）也能完整单行不贴边 */
+.overview-head .overview-period-tabs > button {
+  padding: 5px 1px;
+}
+
+.overview-head .overview-period-tabs > button b,
+.overview-head .overview-period-tabs > button em {
+  font-size: clamp(10px, calc((100vw - 24px) / 30), 13px);
+}
+
+/* 申请时段：标签与两个周期 tab 同一行（tab 外观同占道总图班次控件） */
+.form-sheet .apply-shift-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.apply-shift-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #d8e2f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(22, 58, 134, 0.05);
+}
+
+.apply-shift-tabs > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 2px;
+  border: 0;
+  border-radius: 9px;
+  background: #f3f6fb;
+  color: #1e2a44;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-family: inherit;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 开始、结束两行同一个深色字体；选中后同为白色 */
+.apply-shift-tabs > button b,
+.apply-shift-tabs > button em {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #1e2a44;
+  white-space: nowrap;
+}
+
+.apply-shift-tabs > button em {
+  font-style: normal;
+}
+
+.apply-shift-tabs > button.on {
+  background: #2457d6;
+  color: #fff;
+}
+
+.apply-shift-tabs > button.on b,
+.apply-shift-tabs > button.on em {
+  color: #fff;
+}
+
+@media (max-width: 360px) {
+  .apply-shift-tabs > button b,
+  .apply-shift-tabs > button em {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 340px) {
+  .apply-shift-tabs {
+    gap: 3px;
+    padding: 2px;
+  }
+
+  .apply-shift-tabs > button {
+    padding: 5px 1px;
+  }
+
+  .apply-shift-tabs > button b,
+  .apply-shift-tabs > button em {
+    font-size: 10.5px;
+  }
+}
+
+
+
+/* 申请时段 / 占道时段：值都强制一行展示，宽度不足时按视口等比收紧字号，不换行不截断 */
+.form-sheet .form-row[data-field="time"],
+.form-sheet .form-row[data-field="occupy-time"] {
+  gap: 8px;
+}
+
+.form-sheet .form-row[data-field="time"] .form-pick.shift-pick,
+.form-sheet .form-row[data-field="time"] .field-lock.span,
+.form-sheet .form-row[data-field="occupy-time"] .field-lock.span {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  white-space: nowrap;
+  font-size: clamp(11px, 3.5vw, 16px);
+  line-height: 1.3;
+}
+
+.form-sheet .form-row[data-field="time"] .field-lock.span,
+.form-sheet .form-row[data-field="occupy-time"] .field-lock.span {
+  padding: 6px 8px;
+}
+
+/* 申请时段：窗口文案与「共 24 小时」并排在同一行 */
+.form-sheet .form-pick.shift-pick > span {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.form-sheet .form-pick.shift-pick > span em {
+  flex: none;
+  font-size: 0.82em;
+  white-space: nowrap;
 }
 
 .field-lock.is-empty {
@@ -1921,7 +2096,7 @@ input[type='range'] {
   opacity: 0.55;
 }
 
-/* 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时间 */
+/* 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时段 */
 .pick-summary {
   margin: 6px 0 0;
   padding: 8px 12px 10px;
@@ -2321,19 +2496,46 @@ input[type='range'] {
 
 /* 班次筛选：申请时段下方一条分段控件（全天 / 早班 / 中班 / 晚班）。
  * 四档等宽平分，与申请时段卡同宽同圆角语言；选中用主色实心，
- * 未选中保持白底灰字，避免和地图上的红黄标记抢注意力。 */
+ * 未选中保持白底灰字，避免和地图上的红黄标记抢注意力。
+ *
+ * 选中底色由容器里唯一的 .shift-indicator 滑块绘制（按 --tab-index 平移），
+ * 按钮本身只切换文字颜色：老版本 iOS 上按钮切换背景色偶尔会残留旧底色，
+ * 看起来像「早班和中班同时选中」，改成单滑块后从根上不会出现两个选中块。
+ */
 .overview-shifts {
+  position: relative;
   display: flex;
-  gap: 4px;
+  gap: var(--tab-gap, 4px);
   margin: 0 0 6px;
-  padding: 3px;
+  padding: var(--tab-pad, 3px);
   border: 1px solid #d8e2f0;
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 2px 8px rgba(22, 58, 134, 0.05);
+  isolation: isolate;
+}
+
+.shift-indicator {
+  position: absolute;
+  z-index: 0;
+  top: var(--tab-pad, 3px);
+  bottom: var(--tab-pad, 3px);
+  left: var(--tab-pad, 3px);
+  width: calc(
+    (100% - 2 * var(--tab-pad, 3px) - (var(--tab-count, 2) - 1) * var(--tab-gap, 4px)) /
+      var(--tab-count, 2)
+  );
+  border-radius: 9px;
+  background: #2457d6;
+  pointer-events: none;
+  transform: translateX(calc(var(--tab-index, 0) * (100% + var(--tab-gap, 4px))));
+  transition: transform 0.18s ease;
+  will-change: transform;
 }
 
 .overview-shifts > button {
+  position: relative;
+  z-index: 1;
   flex: 1 1 0;
   min-width: 0;
   min-height: 30px;
@@ -2345,10 +2547,31 @@ input[type='range'] {
   font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
+  /* 关掉 iOS 原生按钮外观、点按高亮与粘滞 hover，避免旧机型上残留一块「假选中」底色 */
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+  outline: none;
+  transition: color 0.16s ease;
+}
+
+.overview-shifts > button:hover,
+.overview-shifts > button:active,
+.overview-shifts > button:focus {
+  background: transparent;
+}
+
+.overview-shifts > button:focus-visible {
+  outline: 2px solid #2457d6;
+  outline-offset: 2px;
 }
 
 .overview-shifts > button.on {
-  background: #2457d6;
+  background: transparent;
   color: #fff;
 }
 
@@ -2361,6 +2584,8 @@ input[type='range'] {
 
 @media (max-width: 339px) {
   .overview-shifts {
+    --tab-gap: 2px;
+    --tab-pad: 2px;
     gap: 2px;
     padding: 2px;
   }
@@ -2390,6 +2615,270 @@ input[type='range'] {
   flex: 1;
   height: auto;
   border-radius: 0;
+}
+
+/* 历史时段抽屉：时段预览 + 日期选择（前后一天微调）+ 确定 */
+.history-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 2px;
+}
+
+.history-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #d8e4fb;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #eef4ff, #f8fbff);
+}
+
+.history-preview > span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5c6b82;
+}
+
+.history-preview > b {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #163a86;
+  white-space: nowrap;
+}
+
+.history-preview > b i {
+  margin: 0 2px;
+  font-style: normal;
+  font-size: 14px;
+  font-weight: 600;
+  color: #6f82a0;
+}
+
+.history-day-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-step {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d8e2f0;
+  border-radius: 12px;
+  background: #fff;
+  color: #2457d6;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.history-step:disabled {
+  opacity: 0.38;
+  color: #8b95a8;
+}
+
+.history-date-field {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 1px solid #d8e2f0;
+  border-radius: 12px;
+  background: #fff;
+  color: #1e2a44;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.history-date-field > svg {
+  flex: none;
+  color: #2457d6;
+}
+
+.history-date-field > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 日历：非历史时段（当前及未来）置灰且不可点 */
+.history-calendar {
+  padding: 8px 10px 10px;
+  border: 1px solid #e3ebf7;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.history-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.history-cal-nav {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: #f3f6fb;
+  color: #2457d6;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.history-cal-nav:disabled {
+  opacity: 0.35;
+  color: #8b95a8;
+}
+
+.history-cal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.history-cal-title select {
+  max-width: 46%;
+  min-height: 34px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #163a86;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.history-cal-week,
+.history-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.history-cal-week {
+  margin-bottom: 2px;
+}
+
+.history-cal-week > span {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8b95a8;
+}
+
+.history-cal-cell {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #1e2a44;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.history-cal-cell.selected {
+  background: #2457d6;
+  color: #fff;
+  box-shadow: 0 3px 8px rgba(36, 87, 214, 0.25);
+}
+
+.history-cal-cell:disabled {
+  color: #c3ccd9;
+  background: #f7f9fc;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.history-cal-cell.is-blank {
+  visibility: hidden;
+}
+
+.history-date-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #5c6b82;
+  text-align: center;
+}
+
+.history-actions {
+  margin-top: 2px;
+}
+
+@media (max-height: 720px) {
+  .history-pick {
+    gap: 8px;
+  }
+
+  .history-preview {
+    padding: 10px 12px;
+  }
+
+  .history-preview > b {
+    font-size: 16px;
+  }
+
+  .history-calendar {
+    padding: 6px 8px 8px;
+  }
+
+  .history-cal-cell {
+    height: 27px;
+  }
+
+  .history-cal-week > span {
+    height: 22px;
+  }
+
+  .history-step {
+    width: 40px;
+    height: 40px;
+  }
+
+  .history-date-field {
+    min-height: 40px;
+  }
+
+  .history-date-hint {
+    font-size: 12px;
+  }
 }
 
 /* 时段选择弹层里的列表（设计稿 .cycle-list.overview-cycles） */
@@ -2503,4 +2992,181 @@ input[type='range'] {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* ------------------------- 申请原因：填写框 + 内嵌最近使用历史 ------------------------- */
+.form-sheet .reason-row {
+  gap: 8px;
+}
+
+/* 填写框与历史记录合在一张卡片里：历史区紧贴输入区，视觉上属于同一个「申请原因」控件 */
+.reason-box {
+  margin-top: 2px;
+  border: 1px solid #cddbf0;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(22, 58, 134, 0.06);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.reason-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(59, 124, 255, 0.12);
+}
+
+.form-sheet .reason-box textarea {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-height: 76px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #1e2a44;
+  text-align: left;
+  resize: none;
+}
+
+.form-sheet .reason-box.has-history textarea {
+  border-bottom: 1px solid #dbe7fb;
+}
+
+.reason-history {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 10px 11px;
+  background: linear-gradient(180deg, #edf4ff 0%, #f7faff 100%);
+}
+
+.reason-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reason-history-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: #1f4fbf;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.reason-history-head > span > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.reason-history-head > em {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4d6b9e;
+}
+
+.reason-history-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reason-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid #bcd3fb;
+  border-radius: 9px;
+  background: #fff;
+  color: #1e2a44;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  box-shadow: 0 1px 2px rgba(36, 87, 214, 0.05);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.reason-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reason-chip.on {
+  border-color: var(--primary);
+  background: #2457d6;
+  color: #fff;
+  font-weight: 650;
+  box-shadow: 0 2px 8px rgba(36, 87, 214, 0.25);
+}
+
+.reason-chip.on::before {
+  content: "\2713";
+  flex: none;
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.reason-chip.on::before {
+  content: "\2713";
+  flex: none;
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.reason-chip:active {
+  border-color: var(--primary);
+  background: #eef4ff;
+  color: var(--primary-deep);
+}
+
+.reason-chip.on:active {
+  background: #1f4fbf;
+  color: #fff;
+}
+
+@media (max-width: 360px) {
+  .reason-history {
+    padding: 8px 8px 9px;
+  }
+
+  .reason-chip {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+
+  .reason-history-head > span {
+    font-size: 12px;
+  }
+
+  .reason-history-head > em {
+    font-size: 11px;
+  }
 }

@@ -1,6 +1,6 @@
 import { ROAD_HEX } from '@/types'
 import { jpegToPdf, deliverPdf } from './exportApplyPdf'
-import { pointAlong, trimEnds } from './geometry'
+import { pointAlong } from './geometry'
 import { DEVICE_MARKER_OUTLINE_RATIO, DEVICE_MARKER_SCALE } from './roadBand'
 import { layoutBubbles, type BubbleBounds, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import type { LiveShape } from './liveRoads'
@@ -17,11 +17,11 @@ import {
  * 占道总图导出 PDF（版式对齐设计稿 lib/shareMap.ts）。
  *
  * 一张 A4 横版：标题 +「单位 / 联系人 / 申请时间」表格 + 厂区总图 + 图例。
- * 总图上按当前筛选画路段底色、点位上贴气泡标注（单位、车辆、占道时间），
+ * 总图上按当前筛选画路段底色、点位上贴气泡标注（单位、车辆、占道时段），
  * 与页面看到的着色、气泡、点位形状是同一份数据与同一套样式：
  *   - 路段只给 full / half / conflict 上色（不占道的路保留底图原本绿色）；
  *   - 点位按车型画 □ ○ ◇ △ ☆ ◎ 并用车型图例色；
- *   - 气泡沿用页面 .pin-bubble 样式（浅灰外框、白底、黑色文字、标题 400/700、副标题 700）；
+ *   - 气泡沿用页面 .pin-bubble 样式（蓝色外框与平滑尾角轮廓、白底、黑色文字、标题 400/700、副标题 700）；
  *   - 图例跟随当前筛选档：全部占道 / 冲突占道为六类车型，仅显示道路为全幅 / 半幅 / 不占道。
  */
 
@@ -62,11 +62,6 @@ export interface OverviewPdfInput {
   baseSvg: string
   viewBox: string
   roads: OverviewRoad[]
-  /**
-   * 全量路网（含未着色路段）：判断高亮端点是否接在路口/其它路段上。
-   * 不传时退回只用 roads 判断；传入后交叉处不会露出底图绿色块。
-   */
-  networkRoads?: { id: string; points: [number, number][]; band?: number }[]
   /** 底图上的路名注记：气泡避让用 */
   roadLabels: { name: string; x: number; y: number; angle: number }[]
   markers: OverviewMarker[]
@@ -159,13 +154,13 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
   cell(ctx, tableX, mapY + mapH, labelW, legendH, '图例', true)
   drawLegend(ctx, tableX + labelW, mapY + mapH, tableW - labelW, legendH, input.legend ?? 'device', ui)
   // 点位气泡最后画：与页面总图同一套样式与文案，按布局算法避开点位、气泡与底图注记；
-  // 允许气泡排到地图图幅之外（限定在表格的「地图单元格」内，不压表头 / 图例 / 纸边），
-  // 完整显示地图外的气泡框
+  // 边界限定在表格的地图单元格内（四边 4px 安全边）：不压表格其它行文字、不越出表格框，
+  // 也不压到图例 / 纸边
   const calloutBounds = {
-    minX: tableX + 2,
-    minY: mapY + 2,
-    maxX: tableX + tableW - 2,
-    maxY: mapY + mapH - 2,
+    minX: tableX + 4,
+    minY: mapY + 4,
+    maxX: tableX + tableW - 4,
+    maxY: mapY + mapH - 4,
   }
   paintCallouts(ctx, input, view, mapRect, ui, calloutBounds)
 
@@ -179,15 +174,12 @@ function buildMapSvg(input: OverviewPdfInput, view: { x: number; y: number; w: n
   const inner = input.baseSvg
     .replace(/^[\s\S]*?<svg[^>]*>/i, '')
     .replace(/<\/svg>\s*$/i, '')
-  const network = input.networkRoads?.length ? input.networkRoads : input.roads
   const roads = input.roads
     .map((road) => {
-      // 与 SiteMapView 一致：线宽 = 绿带宽度，端点平头；孤立端点内缩半个笔宽，
-      // 路口/接驳端点外延半个笔宽盖住底图圆头绿带，在交叉位置拼合、不露底图绿色。
-      const points = trimEnds(road.points, road.band / 2, { selfId: road.id, network })
-        .map((point) => point.join(','))
-        .join(' ')
-      return `<polyline points="${points}" fill="none" stroke="${road.color}" stroke-width="${road.band}" stroke-linecap="butt"/>`
+      // 与页面 SiteMapView 一致：整条原始折线 + 圆头圆角，线宽等于底图绿带宽度，
+      // 端点与弯道外角逐点盖住底图路带，不再内缩/切平头露绿。
+      const points = road.points.map((point) => point.join(',')).join(' ')
+      return `<polyline points="${points}" fill="none" stroke="${road.color}" stroke-width="${road.band}" stroke-linecap="round" stroke-linejoin="round"/>`
     })
     .join('')
   const place = (marker: { featureId: string; atM: number }) => {
@@ -303,8 +295,8 @@ function paintCallouts(
     h: item.h * scale,
   }))
 
-  // 边界是地图单元格（不是地图图幅）：气泡可以排到地图外的左右留白里，但不会压到
-  // 表头 / 图例，也不会被纸边裁掉；地图单元格外的区域足够空旷，密集点位也不会互相叠压
+  // 边界是地图单元格内部：气泡不会排到表格其它行或表格框之外，
+  // 也不会压到表头 / 图例；留白足够空旷，密集点位也不会互相叠压
   const placed = layoutBubbles(specs, dots, bounds, {
     inset: 0,
     gap: 9 * ui,

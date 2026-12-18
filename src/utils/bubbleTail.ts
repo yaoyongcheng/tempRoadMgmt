@@ -1,8 +1,10 @@
 /**
- * 气泡与连线交汇处的「尾形外框」几何（页面 SiteMapView 与 PDF paintPinCallout 共用）。
+ * 气泡与连线交汇处的「平滑尾角」外轮廓几何（页面 SiteMapView 与 PDF paintPinCallout 共用）。
  *
- * 参考对话气泡的外框处理：气泡外框在连线接入点不再直接切过，而是顺延成一小段
- * 尾形轮廓把连线接入点包住 —— 白色内底 + 与原边框同色同宽的描边，构成连续外框。
+ * 气泡外框与引线不再是两段拼接的描边，而是同一条闭合轮廓：
+ * 圆角矩形边框在引线接入点附近顺滑地鼓起一小段尾角，再自然收回边框，
+ * 尾根两侧与边框切线连续、没有任何折角或断口；整条轮廓只有一份蓝色描边，
+ * 尾角内部保持白底，不再做主题色外晕、强调线等颜色渲染。
  *
  * 坐标约定：以气泡外框（border-box）左上角为原点的 CSS 像素；SVG 与 Canvas 均可直接使用。
  */
@@ -27,26 +29,23 @@ export interface BubbleTailOptions {
 }
 
 export interface BubbleTailGeo {
-  /** 闭合的白底填充路径：尾形内部 + 盖住原边框在尾根处的一段 */
-  fill: string
-  /** 开放的描边路径：原边框在尾根处顺延成尾形轮廓，与气泡外框同色同宽 */
-  stroke: string
-  /** 连线在尾尖处的位置：主题色强调段从这里开始 */
+  /** 完整气泡外轮廓（圆角矩形 + 平滑尾角）的闭合路径，用于白底填充与统一描边 */
+  outline: string
+  /** 连线在尾尖处的位置 */
   tip: { x: number; y: number }
   /** 气泡外边界接入点到尾尖的沿连线距离 */
   length: number
 }
 
-/** 尾根半宽 / 尾长上限 / 最小尾长 / 尾尖距点位端点的余量（CSS 像素）
- *  尾形适当加大，使「外框顺延包住连线」的连续轮廓清晰可辨，同时不压到点位符号。 */
-const TAIL_BASE_HALF = 5.2
-const TAIL_LENGTH = 7.8
+/** 尾根半宽 / 尾长上限 / 最小尾长 / 尾尖距点位端点的余量（CSS 像素） */
+const TAIL_BASE_HALF = 6.8
+const TAIL_LENGTH = 8.4
 const TAIL_MIN_LENGTH = 2.4
 const TAIL_TIP_GAP = 1
-/** 覆盖原边框时越过描边中线的额外深度 */
-const COVER_DEPTH = 0.8
-/** 尾根覆盖段沿圆角采样的段数 */
-const ARC_SAMPLES = 8
+/** 尾根处与边框相切的水平控制柄比例 */
+const ROOT_TANGENT = 0.9
+/** 尾尖控制柄比例（两侧对称，形成顺滑收尖） */
+const TIP_TANGENT = 0.45
 
 const round2 = (value: number): number => Math.round(value * 100) / 100
 const xy = (x: number, y: number): string => `${round2(x)} ${round2(y)}`
@@ -128,20 +127,82 @@ function createBoundary(w: number, h: number, inset: number, radius: number) {
     return sBottom + clamp(right - rc - px, 0, sw)
   }
 
-  return { at, paramOnSide, total }
+  /** 顺时针走过的圆角区间（用于把边界拆成精确的直线 / 圆弧 SVG 命令） */
+  const arcRanges: [number, number][] = [
+    [sTR, sRight],
+    [sBR, sBottom],
+    [sBL, sLeft],
+    [sTL, total],
+  ]
+  /** 所有直线与圆角的分界弧长参数 */
+  const breaks = [0, sTR, sRight, sBR, sBottom, sBL, sLeft, sTL, total]
+
+  return { at, paramOnSide, total, rc, breaks, arcRanges }
 }
 
 /**
- * 计算尾形外框路径。
+ * 沿边界顺时针从 from 走到 to（to 在 from 之前或需绕回时自动走一整圈），
+ * 输出精确的直线 / 圆弧 SVG 路径命令；起点由调用方用 M 或前一段路径给出。
+ */
+function boundaryPathClockwise(
+  boundary: ReturnType<typeof createBoundary>,
+  from: number,
+  to: number,
+): string {
+  const { at, total, rc, breaks, arcRanges } = boundary
+  if (total <= 0) return ''
+  const norm = (v: number) => ((v % total) + total) % total
+  const start = norm(from)
+  const end = norm(to)
+  let remaining = (end - start + total) % total
+  if (remaining < 1e-6) remaining = total
+  const stop = start + remaining
+
+  // 把区间内所有「直线 / 圆角分界点」映射到 start..stop 的展开坐标上
+  const cuts: number[] = [start]
+  for (let k = 0; k <= 1; k += 1) {
+    for (const b of breaks) {
+      const pos = b + k * total
+      if (pos > start + 1e-5 && pos < stop - 1e-5) cuts.push(pos)
+    }
+  }
+  cuts.push(stop)
+  cuts.sort((a, b) => a - b)
+  const unique: number[] = []
+  for (const c of cuts) {
+    if (!unique.length || c - unique[unique.length - 1] > 1e-5) unique.push(c)
+  }
+
+  const isArc = (mid: number): boolean => {
+    if (rc <= 1e-4) return false
+    const m = norm(mid)
+    return arcRanges.some(([a, b]) => m >= a - 1e-5 && m <= b + 1e-5)
+  }
+
+  const out: string[] = []
+  for (let i = 0; i < unique.length - 1; i += 1) {
+    const a = unique[i]
+    const b = unique[i + 1]
+    const p = at(b)
+    if (isArc(((a + b) / 2) % total)) {
+      out.push(`A ${round2(rc)} ${round2(rc)} 0 0 1 ${xy(p.x, p.y)}`)
+    } else {
+      out.push(`L ${xy(p.x, p.y)}`)
+    }
+  }
+  return out.join(' ')
+}
+
+/**
+ * 计算「圆角矩形 + 平滑尾角」的完整闭合轮廓。
  *
  * 轮廓构造：
- * - 接入边取 leader 起点所在的气泡外框边，外法线 n 与切向 t 均为轴对齐；
- * - 尾根从接入点沿「描边中线」的圆角矩形边界前后各取 TAIL_BASE_HALF 弧长 ——
- *   落在直边上就沿直边，靠近圆角时自然顺着圆角走，不会越出真实轮廓；
- *   尾根起点落回原边框的描边中线（距外边界 border/2），描边与原边框首尾重合、宽度一致；
- * - 肩部（连线偏向一侧）沿该处边界切向起笔顺出、再收向尾尖；折叠侧略内收回到另一尾根，
- *   形成参考图那样「一边顺滑、一边折回」的气泡尾；
- * - 白底填充同时沿边界向内覆盖 border/2 + COVER_DEPTH，把原边框横跨尾根的一段完全盖住。
+ * - 接入边取 leader 起点所在的气泡外框边，外法线 n 与顺/逆时针切向均为轴对齐；
+ * - 尾根在接入点两侧各取一段弧长（落在直边就沿直边、靠近圆角自然顺着圆角），
+ *   两个尾根处的曲线都以边框切向起笔 / 收笔，因此与气泡外框严格切线连续，没有折角；
+ * - 两侧尾根经三次曲线顺滑收向尾尖，尾尖沿连线方向指向点位，长度不压到点位符号；
+ * - 整个轮廓只有一条闭合路径：从一侧尾根沿尾角到另一侧尾根，再顺时针沿外框绕回闭合。
+ *   页面与 PDF 都只画这一条路径（白底 + 统一蓝色描边），尾根处不再叠加任何覆盖层或高亮。
  */
 export function bubbleTailGeo({
   w,
@@ -170,11 +231,6 @@ export function bubbleTailGeo({
   else if (Math.abs(ux) >= Math.abs(uy)) nx = ux >= 0 ? 1 : -1
   else ny = uy >= 0 ? 1 : -1
 
-  // 接入边切向（外法线顺时针转 90°）；s 为连线在切向上的偏向，决定顺滑肩部在哪一侧
-  const tx = -ny
-  const ty = nx
-  const s = ux * tx + uy * ty < -1e-4 ? -1 : 1
-
   const half = border / 2
   const boundary = createBoundary(w, h, half, radius)
   // 接入点在描边中线上的落点（等于接入点沿法线内移半描边）
@@ -182,45 +238,36 @@ export function bubbleTailGeo({
   const cy = leader.y1 - ny * half
   const s0 = boundary.paramOnSide(nx, ny, cx, cy)
 
-  // 尾根两点：沿描边中线边界各退 TAIL_BASE_HALF 弧长（A 为顺滑肩部一侧，B 为折叠一侧）
-  const a = TAIL_BASE_HALF
-  const A = boundary.at(s0 + s * a)
-  const B = boundary.at(s0 - s * a)
-
   // 尾尖：沿连线方向伸出，且不盖到点位端点；描边仍对齐中线
   const l = Math.min(TAIL_LENGTH, Math.max(TAIL_MIN_LENGTH, len - TAIL_TIP_GAP))
   const tipX = leader.x1 + ux * l - nx * half
   const tipY = leader.y1 + uy * l - ny * half
 
-  // 肩部曲线：从 A 沿该处边界切向顺出，再收向尾尖（与外框轮廓平滑衔接）
-  const c1x = A.x + A.tx * s * a * 0.9
-  const c1y = A.y + A.ty * s * a * 0.9
-  const c2x = tipX - ux * l * 0.35
-  const c2y = tipY - uy * l * 0.35
-  // 折叠侧曲线：从尾尖回到 B，略向内收成气泡尾的折角
-  const qx = B.x + (tipX - B.x) * 0.34 + tx * s * a * 0.22
-  const qy = B.y + (tipY - B.y) * 0.34 + ty * s * a * 0.22
+  // 尾根半宽随尾长收放：短连线时尾角也相应变窄，避免压成过宽的扁平鼓包
+  const gapHalf = Math.min(TAIL_BASE_HALF, l * 0.95 + 0.35)
+  // p1 / p2 是顺时针参数上接入点两侧的尾根，p1 在前、p2 在后
+  const p1 = boundary.at(s0 - gapHalf)
+  const p2 = boundary.at(s0 + gapHalf)
 
-  const lead = `C ${xy(c1x, c1y)} ${xy(c2x, c2y)} ${xy(tipX, tipY)}`
-  const trail = `Q ${xy(qx, qy)} ${xy(B.x, B.y)}`
+  // 两侧尾根以边框顺时针切向起笔 / 收笔，保证与气泡外框切线连续
+  const kRoot = gapHalf * ROOT_TANGENT
+  const c1x = p1.x + p1.tx * kRoot
+  const c1y = p1.y + p1.ty * kRoot
+  const c2x = tipX - ux * l * TIP_TANGENT
+  const c2y = tipY - uy * l * TIP_TANGENT
+  const c3x = tipX - ux * l * TIP_TANGENT
+  const c3y = tipY - uy * l * TIP_TANGENT
+  const c4x = p2.x - p2.tx * kRoot
+  const c4y = p2.y - p2.ty * kRoot
 
-  // 白底填充：外角点 A0 → 尾根 A → 尾形 → 尾根 B → 沿边界内缩覆盖段（B 到 A）→ 闭合
-  const a0x = A.x + A.nx * half
-  const a0y = A.y + A.ny * half
-  const inset = half + COVER_DEPTH
-  let cover = ''
-  for (let i = 0; i <= ARC_SAMPLES; i++) {
-    const k = i / ARC_SAMPLES
-    const p = boundary.at(s0 + s * (a - 2 * a * k))
-    cover += ` L ${xy(p.x - p.nx * inset, p.y - p.ny * inset)}`
-  }
-
-  const fill = `M ${xy(a0x, a0y)} L ${xy(A.x, A.y)} ${lead} ${trail}${cover} Z`
-  const stroke = `M ${xy(A.x, A.y)} ${lead} ${trail}`
+  const side1 = `C ${xy(c1x, c1y)} ${xy(c2x, c2y)} ${xy(tipX, tipY)}`
+  const side2 = `C ${xy(c3x, c3y)} ${xy(c4x, c4y)} ${xy(p2.x, p2.y)}`
+  // 外框顺时针从 p2 绕过整圈回到 p1（跳过被尾角替代的那一小段）
+  const rest = boundaryPathClockwise(boundary, s0 + gapHalf, s0 - gapHalf)
+  const outline = `M ${xy(p1.x, p1.y)} ${side1} ${side2}${rest ? ` ${rest}` : ''} Z`
 
   return {
-    fill,
-    stroke,
+    outline,
     tip: { x: leader.x1 + ux * l, y: leader.y1 + uy * l },
     length: l,
   }

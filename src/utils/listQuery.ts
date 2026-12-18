@@ -19,5 +19,6 @@ export function queryKey(params: ListParams): string {
     params.date ?? '',
     params.dateScope ?? '',
     params.sort ?? '',
+    params.excludeExpiredPending ? '1' : '',
   ])
 }

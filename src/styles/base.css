@@ -43,8 +43,10 @@ cursor:pointer}
 img,svg{
 max-width:100%}
 .viewport{
-height:100%;
-height:100dvh;
+/* 固定在可视视口上：iOS 刷新/地址栏伸缩/橡皮筋回弹时文档层位移不会带动整页 */
+position:fixed;
+inset:0;
+overflow:hidden;
 display:flex;
 justify-content:center;
 align-items:stretch}
@@ -53,7 +55,6 @@ position:relative;
 width:100%;
 max-width:430px;
 height:100%;
-height:100dvh;
 background:var(--bg);
 overflow:hidden;
 display:flex;
@@ -345,6 +346,29 @@ color:#3d4d66;
 line-height:20px;
 white-space:normal;
 overflow-wrap:anywhere}
+.stop-line .stop-count{
+font-style:normal;
+font-weight:500;
+white-space:nowrap}
+/* 列表（占道申请 / 占道审批）：车辆信息强制一行完整显示，不换行也不截断；
+   卡片文字宽度不足时按内容区宽度等比收紧字号（内容宽 ÷ 26，下限 10.5px），
+   保证最长的「混凝土泵车 N 辆 半幅 · 跨天时间」也能完整落在卡片内 */
+.occupy-summary{
+container-type:inline-size}
+.stop-line.stop-line-inline{
+flex-wrap:nowrap;
+gap:2px 3px;
+font-size:clamp(12px, 3.4vw, 15px)}
+@supports (font-size:1cqw){
+.stop-line.stop-line-inline{
+font-size:clamp(10.5px, calc(100cqw / 26), 15px)}}
+.stop-line.stop-line-inline>span{
+flex:1 1 auto;
+min-width:0;
+white-space:nowrap}
+.stop-line.stop-line-inline .occupy-tag{
+font-size:.92em;
+padding:0 3px}
 .stop-line .occupy-tag{
 display:inline-block;
 margin:0;
@@ -979,10 +1003,9 @@ position:relative;
 touch-action:none}
 /*
  * 触摸策略要落到**每个子元素**上：Safari 判断一次双指手势时看的是触点所在元素的
- * touch-action，父元素设了 none 不算数。气泡(.pin-bubble)为了吃掉点击设了
- * pointer-events:auto，它自己的 touch-action 还是默认 auto —— 手指落在气泡上再放
- * 第二指，Safari 就把这次双指当成页面缩放，随即给页面发 pointercancel，
- * 地图捏合当场断掉（表现就是「有时能缩、有时只平移」）。整棵子树统一 none 之后，
+ * touch-action，父元素设了 none 不算数。气泡(.pin-bubble)已不拦截指针事件，
+ * 但手势仍可能从气泡所在位置起手：若触点所在元素不是 none，Safari 会把双指
+ * 当成页面缩放并给页面发 pointercancel，地图捏合当场断掉。整棵子树统一 none 之后，
  * 任何时候落指都是地图自己的手势。
  */
 .map-viewport *{
@@ -1291,7 +1314,8 @@ border:0}
 position:absolute;
 inset:0;
 background:#0f172461;
-z-index:20;
+/* 必须压过页面内的底部抽屉浮层（.pick-panel z-index:80），否则时间选择器会被抽屉遮住 */
+z-index:100;
 display:flex;
 align-items:flex-end}
 .sheet{

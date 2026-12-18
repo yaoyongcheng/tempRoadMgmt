@@ -102,12 +102,18 @@ function query(): ListParams {
   const needle = keyword.value.trim()
   if (needle) result.keyword = needle
   /*
-   * 排序按「占道时间」的开始时刻：
+   * 排序按「占道时段」的开始时刻：
    *   - 待审批：正序，越早开始越靠前（先到先处理）；
    *   - 全部 / 已驳回 / 已审批（含片区经理侧的预审批段）：倒序，越晚开始越靠前。
    * 顺序必须交给后端排序键（而不是页内 sort），否则 offset 翻页会串页。
    */
   result.sort = tab.value === 'pending' ? 'OCCUPY_START_ASC' : 'OCCUPY_START_DESC'
+  /*
+   * 待审批档只展示申请时段还没结束的单据：申请时段（某日 18:00 → 次日 18:00）
+   * 已过期的待审批 / 预审批单交由后端过滤，仍保留在「全部」档按原状态展示。
+   * 过滤下发给后端，分页与待审批数量才不会把过期单算进去。
+   */
+  if (tab.value === 'pending') result.excludeExpiredPending = true
   return result
 }
 

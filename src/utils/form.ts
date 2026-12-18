@@ -13,10 +13,10 @@ import {
   cycleStartOf,
   nextDateISO,
   occupySpanText,
-  openTimeChoices,
   shiftCycleWindow,
   shiftDateIssue,
   shiftOffset,
+  shiftTimeChoices,
   shiftWindow,
   toMinutes,
   type ShiftWindow,
@@ -50,7 +50,7 @@ export function laborWindow(date: string): ShiftWindow {
 
 /**
  * 单据的申请时段由用户在新建页选周期决定：所选日 18:00 → 次日 18:00。
- * 占道时间不再由这里推导 —— 它取选段页里所有车辆的最早开始/最晚结束，
+ * 占道时段不再由这里推导 —— 它取选段页里所有车辆的最早开始/最晚结束，
  * 见 `stopSpan` / `withStopSummary`。
  */
 export function laborSlot(date: string): { startTime: string; endTime: string; endDate: string } {
@@ -58,7 +58,7 @@ export function laborSlot(date: string): { startTime: string; endTime: string; e
 }
 
 /**
- * 占道时间 = 所有车辆里最早的开始 ~ 最晚的结束（设计稿口径）。
+ * 占道时段 = 所有车辆里最早的开始 ~ 最晚的结束（设计稿口径）。
  *
  * 没有车辆时返回 null：调用方保持原值/显示空态，不凭空造一个时段。
  */
@@ -74,7 +74,7 @@ export function stopSpan(
 
 /**
  * 把车辆汇总写回单据级字段（选段页「确定」时调用）：
- * 占道时间取最早开始~最晚结束，占道类型跟着车辆全/半幅走，车辆设备列表也一并刷新。
+ * 占道时段取最早开始~最晚结束，占道类型跟着车辆全/半幅走，车辆设备列表也一并刷新。
  */
 export function withStopSummary(form: FormValue): FormValue {
   const span = stopSpan(form)
@@ -115,7 +115,7 @@ export function emptyLaborForm(
     phone: profile.phone,
     reason: '',
     purpose: '',
-    // 申请时段、占道位置、占道时间在新建时都留空：都要用户自己选，
+    // 申请时段、占道位置、占道时段在新建时都留空：都要用户自己选，
     // 不能预填日期/钟点，否则页面上会出现用户根本没选过的时段
     date: '',
     endDate: '',
@@ -223,7 +223,7 @@ export function step1Issue(
     requireReason?: boolean
     requireSafety?: boolean
     requireOccupy?: boolean
-    /** 劳务端：占道时间段由用户自己选，没选就提交不了 */
+    /** 劳务端：占道时段段由用户自己选，没选就提交不了 */
     requireSlot?: boolean
   },
 ): FormIssue | null {
@@ -285,14 +285,12 @@ export function step2Issue(
 }
 
 /** 车辆校验：放在提交前，对应设计稿的 stopError */
-export function stopIssue(form: FormValue, allowPast = false): FormIssue | null {
+export function stopIssue(form: FormValue): FormIssue | null {
   if (!form.segments.length) return { field: 'segment', message: '请在地图上选择占道道路' }
   const win = form.date ? shiftCycleWindow(form.date) : null
-  // allowPast：管理端编辑已生效的单据（常常是历史单），时段本来就已经过去，
-  // 不能按「现在还能选哪些钟点」来卡；劳务端提交仍按当下过滤
-  const now = allowPast ? new Date(0) : new Date()
-  const starts = win ? openTimeChoices(win, 0, win.endOffset - 1, now) : []
-  const ends = win ? openTimeChoices(win, 1, win.endOffset, now) : []
+  // 允许选择已经过去的时间，但必须落在申请时段窗口（所选日 18:00 → 次日 18:00）内
+  const starts = win ? shiftTimeChoices(win, 0, win.endOffset - 1) : []
+  const ends = win ? shiftTimeChoices(win, 1, win.endOffset) : []
   for (const seg of form.segments) {
     const stops = seg.stops ?? []
     if (!stops.length) return { field: 'segment', message: '请为每条道路添加车辆' }
@@ -301,13 +299,12 @@ export function stopIssue(form: FormValue, allowPast = false): FormIssue | null 
       if (stop.count < 1) return { field: 'segment', message: '车辆数量至少为 1' }
       if (shiftOffset(stop.endTime, true) <= shiftOffset(stop.startTime))
         return { field: 'segment', message: '车辆占道结束时间要晚于开始时间' }
-      // 周期内已经过去的钟点不能再提交（设计稿规则）
       if (
         win &&
         (!starts.some((item) => item.value === stop.startTime) ||
           !ends.some((item) => item.value === stop.endTime))
       )
-        return { field: 'segment', message: '车辆占道时间不能选择已经过去的时间' }
+        return { field: 'segment', message: '车辆占道时段需在申请时段范围内' }
     }
   }
   return vehicleBindingIssue(form)
@@ -384,7 +381,7 @@ export function makeSegment(feature: MapFeature, occupy: 'FULL' | 'HALF'): Occup
   return { featureId: feature.id, rangeMode: 'ALL', startM: 0, endM: roadLengthM(feature), occupyType: type }
 }
 
-/** 差异对比用的时段文案：申请时段由日期定，占道时间取车辆汇总后的起止钟点 */
+/** 差异对比用的时段文案：申请时段由日期定，占道时段取车辆汇总后的起止钟点 */
 export function diffForm(
   before: Application,
   form: FormValue,
@@ -404,7 +401,7 @@ export function diffForm(
       applyPeriodText(form),
     ],
     [
-      '占道时间',
+      '占道时段',
       occupySpanText({
         date: before.date,
         endDate: before.applyEndDate,

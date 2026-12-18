@@ -6,14 +6,14 @@ import { toMinutes } from './time'
  *
  * 两张未驳回、未失效的单据（待审批 / 预审批 / 已审批），只要同时满足
  *   1. 占的是**同一条路段**（segments 里 featureId 有交集）；
- *   2. **占道时间**有重叠（> 0 分钟）；
+ *   2. **占道时段**有重叠（> 0 分钟）；
  * 即判冲突。双方在该路段均为全幅 → 严重，其余 → 一般。冲突不阻断提交，留给线下统一协商处理。
  *
- * 「占道时间」就是页面「占道时间」那一行显示的字段（Application.startTime / endTime），
- * **不是**申请时段（周期「某日 18:00 → 次日 18:00」）：同一周期内两张单的占道时间可以完全错开，
+ * 「占道时段」就是页面「占道时段」那一行显示的字段（Application.startTime / endTime），
+ * **不是**申请时段（周期「某日 18:00 → 次日 18:00」）：同一周期内两张单的占道时段可以完全错开，
  * 用周期判会把它们误判成冲突。
  *
- * 占道时间只有钟点、没有日期，所以折算日期时按申请时段的周期起点 18:00 判断：
+ * 占道时段只有钟点、没有日期，所以折算日期时按申请时段的周期起点 18:00 判断：
  * 早于 18:00 的钟点属于结束日（与详情页 occupySpanText 的显示口径一致）。
  */
 export type Severity = 'SEVERE' | 'GENERAL'
@@ -46,7 +46,7 @@ type Side = Pick<Application, 'id' | 'date' | 'startTime' | 'endTime' | 'segment
   purpose?: string
 }
 
-/** 一段占道时间，毫秒时间戳，左闭右开 */
+/** 一段占道时段，毫秒时间戳，左闭右开 */
 interface TimeWindow {
   start: number
   end: number
@@ -92,8 +92,8 @@ function cycleInstant(date: string, endDate: string, hm: string, asEnd: boolean)
 }
 
 /**
- * 单据在某条路上的占道时间窗口：取「占道时间」字段本身，按周期折算到具体日期。
- * 不占这条路段、或占道时间字段缺失时返回空。
+ * 单据在某条路上的占道时段窗口：取「占道时段」字段本身，按周期折算到具体日期。
+ * 不占这条路段、或占道时段字段缺失时返回空。
  */
 export function occupyWindows(side: Side, featureId: string): TimeWindow[] {
   if (!featureId) return EMPTY_WINDOWS
@@ -106,7 +106,7 @@ export function occupyWindows(side: Side, featureId: string): TimeWindow[] {
   return [{ start, end }]
 }
 
-/** 两张单在同一条路上的占道时间重叠分钟数；没有重叠返回 0 */
+/** 两张单在同一条路上的占道时段重叠分钟数；没有重叠返回 0 */
 export function overlapMinutesOn(a: Side, b: Side, featureId: string): number {
   let best = 0
   for (const left of occupyWindows(a, featureId)) {
@@ -118,7 +118,7 @@ export function overlapMinutesOn(a: Side, b: Side, featureId: string): number {
   return Math.round(best / 60000)
 }
 
-/** 占道时间文案：同日 "08:00–08:30"，跨日 "12-10 18:00–12-11 09:00" */
+/** 占道时段文案：同日 "08:00–08:30"，跨日 "12-10 18:00–12-11 09:00" */
 function occupyText(side: Side, featureId: string): string {
   const windows = occupyWindows(side, featureId)
   if (!windows.length) return ''
@@ -161,7 +161,7 @@ export function detectConflicts(self: Side, all: Application[]): ConflictHit[] {
       if (seen.has(key)) continue
       const otherType = typeOn(candidate, seg.featureId)
       if (!otherType) continue
-      // 只有在同一条路上「占道时间」有交集才算冲突
+      // 只有在同一条路上「占道时段」有交集才算冲突
       const minutes = overlapMinutesOn(self, candidate, seg.featureId)
       if (minutes <= 0) continue
       seen.add(key)
@@ -209,7 +209,7 @@ export function detectFormConflicts(
   )
 }
 
-/** 某天（或全部）按路段归并的冲突分组；按占道时间重叠判定 */
+/** 某天（或全部）按路段归并的冲突分组；按占道时段重叠判定 */
 export function conflictGroups(all: Application[], date?: string): ConflictGroup[] {
   const covers = (app: Application) => {
     if (!date) return true

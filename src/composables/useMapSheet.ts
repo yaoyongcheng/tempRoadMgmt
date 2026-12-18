@@ -55,6 +55,8 @@ export function useMapSheet(workEl: Ref<HTMLElement | null>, options: MapSheetOp
 
   /** 抽屉容器（地图 + 抽屉的整体）的当前高度，ResizeObserver 挂在它上面 */
   const workH = ref(0)
+  /** 容器宽度：详情页地图高度按底图取景比例自适应时要用 */
+  const workW = ref(0)
   const panelH = ref(0)
   /** 第一级（open）高度：进入页面时的默认高度，也是面板能拉到的最高位置 */
   const openH = ref(0)
@@ -122,9 +124,11 @@ export function useMapSheet(workEl: Ref<HTMLElement | null>, options: MapSheetOp
     if (!dragging.value && stop.value === 'open') panelH.value = openH.value
   }
 
-  /** 容器高度变化（地址栏收起、旋转、全屏切换）后按当前档位重算 */
+  /** 容器尺寸变化（地址栏收起、旋转、全屏切换）后按当前档位重算 */
   function syncWorkHeight(): void {
-    workH.value = workEl.value?.clientHeight ?? 0
+    const el = workEl.value
+    workH.value = el?.clientHeight ?? 0
+    workW.value = el?.clientWidth ?? 0
     if (!workH.value) return
     refreshOpenH()
     panelH.value = heightOf(stop.value)
@@ -225,6 +229,7 @@ export function useMapSheet(workEl: Ref<HTMLElement | null>, options: MapSheetOp
 
   return {
     workH,
+    workW,
     panelH,
     openH,
     stop,

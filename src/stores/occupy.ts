@@ -7,6 +7,7 @@ import {
   approveBatch as approveBatchApi,
   cancelApplication,
   createApplication,
+  fetchApplicationDayDetails,
   fetchWorkbench,
   getApplication,
   listApplications,
@@ -19,10 +20,11 @@ import {
   type ListParams,
   type ListScope,
 } from '@/api/service'
-import type { WorkbenchSummaryVO } from '@/api/vo'
+import type { ApplicationDetailVO, WorkbenchSummaryVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
 import { queryKey } from '@/utils/listQuery'
 import { useAuthStore } from './auth'
+import { useReasonHistoryStore } from './reasonHistory'
 
 const DRAFT_KEY = 'hz-occupy-draft-v1'
 const PICK_KEY = 'hz-occupy-pick-v1'
@@ -59,6 +61,7 @@ function errorText(error: unknown, fallback: string): string {
  */
 export const useOccupyStore = defineStore('occupy', () => {
   const auth = useAuthStore()
+  const reasonHistory = useReasonHistoryStore()
 
   const summaries = ref<Application[]>([])
   const details = ref<Record<string, Application>>({})
@@ -321,35 +324,50 @@ export const useOccupyStore = defineStore('occupy', () => {
     }
   }
 
+  /** 把批量接口返回的详情写入缓存；已有详情的单据不覆盖（与旧逐单补齐口径一致） */
+  function mergeDetails(items: ApplicationDetailVO[]): void {
+    if (!items.length) return
+    const next = { ...details.value }
+    let changed = false
+    for (const vo of items) {
+      const id = String(vo.id)
+      if (next[id]) continue
+      next[id] = mapDetail(vo)
+      changed = true
+    }
+    if (changed) details.value = next
+  }
+
   /** 把某天所有待审批 / 已审批单据的详情补齐，供页面做冲突计算 */
-  async function ensureDayDetails(date: string): Promise<void> {
-    if (!date) return
-    const existing = dayPromises.get(date)
-    if (existing) return existing
+  function ensureDayDetails(date: string): Promise<void> {
+    return ensureDayDetailsMany([date])
+  }
+
+  /**
+   * 一次请求补齐多天的开放单据详情（总图首屏把当前周期与次日合并成一次批量查询）。
+   * 已存在未过期缓存的日期不重复请求；失败静默（冲突提示属于增强信息）。
+   */
+  async function ensureDayDetailsMany(dates: string[]): Promise<void> {
+    const targets: string[] = []
+    for (const date of dates) {
+      if (date && !dayPromises.has(date) && !targets.includes(date)) targets.push(date)
+    }
+    if (!targets.length) {
+      const pending = dates
+        .map((date) => dayPromises.get(date))
+        .filter((task): task is Promise<void> => Boolean(task))
+      await Promise.all(pending)
+      return
+    }
     const task = (async () => {
       try {
-        const page = await listApplications({
-          status: ['PENDING', 'SITE_PENDING', 'APPROVED'],
-          date,
-          page: 0,
-          size: 50,
-        })
-        await Promise.all(
-          page.items.map(async (item) => {
-            const id = String(item.id)
-            if (details.value[id]) return
-            try {
-              details.value = { ...details.value, [id]: mapDetail(await getApplication(id)) }
-            } catch {
-              /* 单张失败不影响其它冲突判断 */
-            }
-          }),
-        )
+        const result = await fetchApplicationDayDetails(targets)
+        mergeDetails(result.items)
       } catch {
         /* 冲突提示属于增强信息，静默失败 */
       }
     })()
-    dayPromises.set(date, task)
+    for (const date of targets) dayPromises.set(date, task)
     return task
   }
 
@@ -373,6 +391,8 @@ export const useOccupyStore = defineStore('occupy', () => {
         ? await updateApplication(editingId, payload)
         : await createApplication(payload)
       draft.value = null
+      // 后端已落库，前端同步刷新内存与本地缓存（按当前用户，最多保留最近 5 条）
+      reasonHistory.remember(form.reason)
       const mapped = mapDetail(vo)
       await refreshAfterWrite(mapped)
       return mapped
@@ -390,6 +410,8 @@ export const useOccupyStore = defineStore('occupy', () => {
         ? await updateApplication(editingId, payload)
         : await createApplication(payload)
       draft.value = null
+      // 后端已落库，前端同步刷新内存与本地缓存（按当前用户，最多保留最近 5 条）
+      reasonHistory.remember(form.reason)
       const mapped = mapDetail(vo)
       await refreshAfterWrite(mapped)
       return mapped
@@ -490,6 +512,7 @@ export const useOccupyStore = defineStore('occupy', () => {
     loadMore,
     loadDetail,
     ensureDayDetails,
+    ensureDayDetailsMany,
     invalidateDays,
     saveLaborDraft,
     submitLabor,

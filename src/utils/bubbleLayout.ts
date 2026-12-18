@@ -58,6 +58,11 @@ export interface BubbleSpec {
   h: number
   /** 路段在该点的走向（单位向量）；缺省按横向路处理 */
   tangent?: [number, number]
+  /**
+   * 上一次排版的左上角（当前视图坐标）：缩放停手后的重排以它作软偏好，
+   * 优先留在原方位、少挪动，平滑过渡到合法布局，避免气泡整块飞到另一个候选位。
+   */
+  prior?: [number, number]
 }
 
 export interface BubbleLeader {
@@ -77,6 +82,11 @@ export interface BubblePlacement extends BubbleRect {
   offset: number
   /** 是否满足全部硬约束（不压点位、不压气泡、不出界） */
   clean: boolean
+  /**
+   * 点位在排版主边界之外、气泡也允许落在屏幕外时的标记：
+   * 地图平移时它随点位一起进入视野，不参与「气泡溢出地图」的兜底判断。
+   */
+  offscreen?: boolean
 }
 
 export interface BubbleLayoutOptions {
@@ -94,6 +104,12 @@ export interface BubbleLayoutOptions {
   avoid?: BubbleRect[]
   /** 主边界内排不下全部气泡时，允许扩展到的备用边界（仍保证不压点位、不重叠） */
   fallbackBounds?: BubbleBounds
+  /**
+   * 是否也给主边界之外的点位生成气泡（默认 false，PDF 只排视野内点位）。
+   * 地图页面开启后，屏幕外 / 被抽屉遮挡的点位也有气泡并随地图平移进入视野，
+   * 平移过程中不会出现「点位已在视野里但气泡还没排出来」。
+   */
+  includeOffscreen?: boolean
 }
 
 function overlapArea(a: BubbleRect, b: BubbleRect): number {
@@ -197,6 +213,8 @@ function solve(
   const spacing = options.spacing ?? 4
   const obstacles = options.obstacles ?? []
   const avoid = options.avoid ?? []
+  // 点位按 id 建索引：候选筛选与落位阶段都按 id 取点位，避免每个气泡都线性扫一遍
+  const dotById = new Map(dots.map((dot) => [dot.id, dot]))
 
   const left = bounds.minX + inset
   const top = bounds.minY + inset
@@ -211,7 +229,7 @@ function solve(
   const outside = 16
   const eligible: BubbleSpec[] = []
   for (const spec of specs) {
-    const dot = dots.find((item) => item.id === spec.id)
+    const dot = dotById.get(spec.id)
     const ax = dot ? dot.x : spec.x
     const ay = dot ? dot.y : spec.y
     if (ax < anchorBounds.minX - outside || ax > anchorBounds.maxX + outside) continue
@@ -270,7 +288,7 @@ function solve(
   const sets: CandidateSet[] = []
   for (let i = 0; i < n; i += 1) {
     const spec = eligible[i]
-    const dot = dots.find((item) => item.id === spec.id) ?? { id: spec.id, x: spec.x, y: spec.y, r: 0 }
+    const dot = dotById.get(spec.id) ?? { id: spec.id, x: spec.x, y: spec.y, r: 0 }
     const w = spec.w
     const h = spec.h
     let cands = candidatesFor(w, h, false)
@@ -294,6 +312,11 @@ function solve(
         let cover = 0
         for (let k = 0; k < obstacles.length; k += 1) cover += overlapArea(box, obstacles[k])
         score += (cover / Math.max(1, w * h)) * 35
+      }
+      // 重排时优先留在上一次位置：只有被点位 / 其它气泡挡住时才就近平移，避免整块跳位
+      if (spec.prior) {
+        const priorDist = Math.hypot(x - spec.prior[0], y - spec.prior[1])
+        score += Math.min(priorDist, 200) * 0.5
       }
       if (!cands.dotFree && hitsDot(box, dot)) score += 400
       // 主边界之外的候选加明显代价：只有主边界内确实排不下时才用
@@ -567,20 +590,27 @@ function solve(
     orders.push(shuffled)
   }
   let bestRun = run(base)
-  for (let o = 1; o < orders.length; o += 1) {
-    const result = run(orders[o])
-    if (
-      result.failed < bestRun.failed ||
-      (result.failed === bestRun.failed && result.cost < bestRun.cost)
-    ) {
-      bestRun = result
+  if (bestRun.failed === 0) {
+    // 第一轮已经全部干净落位：只再试一次逆序（换个先后顺序挑更贴近点位的布局），
+    // 不再跑 8 轮随机重排 —— 随机重排只在有点位排不下、需要腾挪时才有价值。
+    const reverseRun = run(orders[1])
+    if (reverseRun.failed === 0 && reverseRun.cost < bestRun.cost) bestRun = reverseRun
+  } else {
+    for (let o = 1; o < orders.length; o += 1) {
+      const result = run(orders[o])
+      if (
+        result.failed < bestRun.failed ||
+        (result.failed === bestRun.failed && result.cost < bestRun.cost)
+      ) {
+        bestRun = result
+      }
     }
   }
 
   const placements: BubblePlacement[] = []
   for (let i = 0; i < n; i += 1) {
     const spec = eligible[i]
-    const dot = dots.find((item) => item.id === spec.id) ?? { id: spec.id, x: spec.x, y: spec.y, r: 0 }
+    const dot = dotById.get(spec.id) ?? { id: spec.id, x: spec.x, y: spec.y, r: 0 }
     const box = bestRun.boxes[i]
     if (!box) continue
     const clean = !hitsDot(box, dot)
@@ -610,7 +640,65 @@ function solve(
  * 再在「主边界 ∪ fallbackBounds」上重排一次（主边界内的位置优先），
  * 取失败更少的一轮。
  */
+/** 最近几次排版结果：相同气泡 / 点位 / 边界 / 视图下直接复用，避免首屏多次重排重复求解 */
+const layoutMemo = new Map<string, BubblePlacement[]>()
+const LAYOUT_MEMO_MAX = 8
+
+function layoutMemoKey(
+  specs: BubbleSpec[],
+  dots: BubbleDot[],
+  bounds: BubbleBounds,
+  options: BubbleLayoutOptions,
+): string {
+  const parts: string[] = [
+    `${bounds.minX.toFixed(2)},${bounds.minY.toFixed(2)},${bounds.maxX.toFixed(2)},${bounds.maxY.toFixed(2)}`,
+    `${options.inset ?? 4},${options.gap ?? 4},${options.leaderInset ?? 6},${options.spacing ?? 4},${options.includeOffscreen ? 1 : 0}`,
+  ]
+  const fb = options.fallbackBounds
+  if (fb) {
+    parts.push(`fb:${fb.minX.toFixed(2)},${fb.minY.toFixed(2)},${fb.maxX.toFixed(2)},${fb.maxY.toFixed(2)}`)
+  }
+  for (const rect of options.obstacles ?? []) {
+    parts.push(`o:${rect.x.toFixed(1)},${rect.y.toFixed(1)},${rect.w.toFixed(1)},${rect.h.toFixed(1)}`)
+  }
+  for (const rect of options.avoid ?? []) {
+    parts.push(`a:${rect.x.toFixed(1)},${rect.y.toFixed(1)},${rect.w.toFixed(1)},${rect.h.toFixed(1)}`)
+  }
+  for (const dot of dots) {
+    parts.push(`d:${dot.id},${dot.x.toFixed(2)},${dot.y.toFixed(2)},${dot.r.toFixed(2)},${dot.tipR?.toFixed(2) ?? ''}`)
+  }
+  for (const spec of specs) {
+    const tangent = spec.tangent
+      ? `${spec.tangent[0].toFixed(3)},${spec.tangent[1].toFixed(3)}`
+      : ''
+    const prior = spec.prior ? `${spec.prior[0].toFixed(1)},${spec.prior[1].toFixed(1)}` : ''
+    parts.push(
+      `s:${spec.id},${spec.x.toFixed(2)},${spec.y.toFixed(2)},${spec.w.toFixed(2)},${spec.h.toFixed(2)},${tangent},${prior}`,
+    )
+  }
+  return parts.join('|')
+}
+
+function clonePlacements(list: BubblePlacement[]): BubblePlacement[] {
+  return list.map((item) => ({ ...item, leader: { ...item.leader } }))
+}
+
 export function layoutBubbles(
+  specs: BubbleSpec[],
+  dots: BubbleDot[],
+  bounds: BubbleBounds,
+  options: BubbleLayoutOptions = {},
+): BubblePlacement[] {
+  const memoKey = layoutMemoKey(specs, dots, bounds, options)
+  const memo = layoutMemo.get(memoKey)
+  if (memo) return clonePlacements(memo)
+  const computed = layoutBubblesUncached(specs, dots, bounds, options)
+  if (layoutMemo.size >= LAYOUT_MEMO_MAX) layoutMemo.clear()
+  layoutMemo.set(memoKey, clonePlacements(computed))
+  return computed
+}
+
+function layoutBubblesUncached(
   specs: BubbleSpec[],
   dots: BubbleDot[],
   bounds: BubbleBounds,
@@ -619,8 +707,103 @@ export function layoutBubbles(
   const primaryBounds = bounds
   const primary = solve(specs, dots, primaryBounds, options, primaryBounds, primaryBounds)
   const fallback = options.fallbackBounds
-  if (primary.failed === 0 || !fallback) return primary.placements
-  const union = unionBounds(primaryBounds, fallback)
-  const expanded = solve(specs, dots, union, options, primaryBounds, primaryBounds)
-  return expanded.failed < primary.failed ? expanded.placements : primary.placements
+  let placements = primary.placements
+  if (primary.failed !== 0 && fallback) {
+    const union = unionBounds(primaryBounds, fallback)
+    const expanded = solve(specs, dots, union, options, primaryBounds, primaryBounds)
+    if (expanded.failed < primary.failed) placements = expanded.placements
+  }
+  if (!options.includeOffscreen) return placements
+  // 主边界外（超出 16px 容差、被 solve 跳过的）点位补一份确定性气泡：
+  // 放在点位附近、沿路走向的优先侧，避开已落位气泡与点位，屏幕外部分由地图层裁剪。
+  const placedIds = new Set(placements.map((item) => item.id))
+  const out = [...placements]
+  const spacing = options.spacing ?? 4
+  const dotById = new Map(dots.map((dot) => [dot.id, dot]))
+  for (const spec of specs) {
+    if (placedIds.has(spec.id)) continue
+    const dot = dotById.get(spec.id) ?? {
+      id: spec.id,
+      x: spec.x,
+      y: spec.y,
+      r: 0,
+    }
+    out.push(placeOffscreen(spec, dot, primaryBounds, options, out, dots, spacing))
+  }
+  return out
+}
+
+/** 主边界外的点位气泡：就近选一个不压点位 / 不压其它气泡的方位（不限制在视野内） */
+function placeOffscreen(
+  spec: BubbleSpec,
+  dot: BubbleDot,
+  bounds: BubbleBounds,
+  options: BubbleLayoutOptions,
+  occupied: BubblePlacement[],
+  dots: BubbleDot[],
+  spacing: number,
+): BubblePlacement {
+  const w = spec.w
+  const h = spec.h
+  const leaderInset = options.leaderInset ?? 6
+  const horizontal = !spec.tangent || Math.abs(spec.tangent[0]) >= Math.abs(spec.tangent[1])
+  const midX = (bounds.minX + bounds.maxX) / 2
+  const midY = (bounds.minY + bounds.maxY) / 2
+  // 朝向视野中心的一侧优先：点位平移进视野时气泡不会比点位晚太多出现
+  const sides: BubbleSide[] = horizontal
+    ? dot.y < midY
+      ? ['below', 'above']
+      : ['above', 'below']
+    : dot.x < midX
+      ? ['right', 'left']
+      : ['left', 'right']
+  const baseR = dot.r > 0 ? dot.r : 2
+  let best: { rect: BubbleRect; side: BubbleSide; score: number } | null = null
+  let fallback: { rect: BubbleRect; side: BubbleSide; score: number } | null = null
+  const rectFor = (side: BubbleSide, gap: number): BubbleRect => {
+    const r = baseR + gap
+    if (side === 'above') return { x: dot.x - w / 2, y: dot.y - r - h, w, h }
+    if (side === 'below') return { x: dot.x - w / 2, y: dot.y + r, w, h }
+    if (side === 'left') return { x: dot.x - r - w, y: dot.y - h / 2, w, h }
+    return { x: dot.x + r, y: dot.y - h / 2, w, h }
+  }
+  for (let s = 0; s < sides.length; s += 1) {
+    const side = sides[s]
+    for (let level = 0; level < 14; level += 1) {
+      const gap = 2 + level * 6
+      const rect = rectFor(side, gap)
+      let overlap = 0
+      for (const other of occupied) {
+        overlap += overlapArea(
+          { x: rect.x - spacing, y: rect.y - spacing, w: rect.w + spacing * 2, h: rect.h + spacing * 2 },
+          other,
+        )
+      }
+      let dotBlocked = false
+      for (const d of dots) {
+        if (hitsDot(rect, d)) {
+          dotBlocked = true
+          break
+        }
+      }
+      const score = edgeDistance(rect, dot.x, dot.y) + s * 18 + overlap * 40 + (dotBlocked ? 500 : 0)
+      if (!fallback || score < fallback.score) fallback = { rect, side, score }
+      if (overlap === 0 && !dotBlocked) {
+        if (!best || score < best.score) best = { rect, side, score }
+      }
+    }
+  }
+  const chosen = best ?? fallback ?? { rect: rectFor(sides[0], 2), side: sides[0], score: 0 }
+  const box = { x: chosen.rect.x, y: chosen.rect.y, w, h }
+  return {
+    id: spec.id,
+    ...box,
+    side: chosen.side,
+    anchorX: dot.x,
+    anchorY: dot.y,
+    leader: leaderOf(box, dot, leaderInset),
+    offset: Math.abs(box.x + w / 2 - dot.x) + Math.abs(box.y + h / 2 - dot.y),
+    clean: true,
+    offscreen: true,
+  }
 }

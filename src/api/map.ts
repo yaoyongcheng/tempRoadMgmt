@@ -1,16 +1,10 @@
 import type { MapFeature, MapGeneratorOutput } from '@/types'
 import { API_BASE, ApiError, authHeader, request } from './http'
 import { fetchSiteMap } from './service'
-import type { MapSnapshotVO } from './vo'
+import type { MapSnapshotVO, SiteMapVO } from './vo'
 
-/**
- * 地图数据源：后端 `GET /api/map/site`
- *
- * 系统不绘制地图，只接入项目「地图生成器」的导出物：底图 SVG + 可交互要素。
- * 占道记录只保存道路要素 id + 起止里程，图纸更新后仍能挂回同一条路。
- */
-export async function loadSiteMap(): Promise<MapGeneratorOutput> {
-  const vo = await fetchSiteMap()
+/** 接口返回的地图快照 → 前端地图 store 结构（单查与首屏批量接口共用） */
+export function toMapOutput(vo: SiteMapVO): MapGeneratorOutput {
   return {
     version: vo.version,
     generator: vo.generator,
@@ -24,6 +18,16 @@ export async function loadSiteMap(): Promise<MapGeneratorOutput> {
     features: vo.features as MapFeature[],
     labels: vo.labels ?? [],
   }
+}
+
+/**
+ * 地图数据源：后端 `GET /api/map/site`
+ *
+ * 系统不绘制地图，只接入项目「地图生成器」的导出物：底图 SVG + 可交互要素。
+ * 占道记录只保存道路要素 id + 起止里程，图纸更新后仍能挂回同一条路。
+ */
+export async function loadSiteMap(): Promise<MapGeneratorOutput> {
+  return toMapOutput(await fetchSiteMap())
 }
 
 export function featureById(map: MapGeneratorOutput, id: string): MapFeature | undefined {

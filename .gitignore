@@ -16,3 +16,8 @@ dev-dist
 
 # 一次性对比产物（Go/Java 底图渲染对比）
 compare-site-*.json
+
+# 本地调试截图 / 画布文件
+/*.png
+/*.jpg
+*.miora

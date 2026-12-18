@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { emptyLaborForm, formFromApp, step1Issue, step2Issue, stopIssue, withStopSummary } from '@/utils/form'
 import { focusField } from '@/utils/fieldFocus'
-import { nextDateISO, firstOpenShift, shiftDateIssue, shiftCycleStarts, shiftCycleWindow, openTimeChoices } from '@/utils/time'
+import { nextDateISO, defaultShiftDate, shiftDateIssue, shiftCycleStarts, shiftCycleWindow, openTimeChoices } from '@/utils/time'
 import AppShell from '@/components/shell/AppShell.vue'
 import OccupyForm from '@/components/form/OccupyForm.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -39,17 +39,17 @@ const copyId = computed(() => {
 const editing = ref<Application | undefined>()
 
 /**
- * 新建单的申请时段默认落在「第一个可选周期」：18:00 前是昨天起的那个，
- * 18:00 之后是今天起的那个；若该周期已在结束日 16:00 关闭，则顺延到下一个
- * （见 firstOpenShift）。占道位置、占道时间仍然留空，由用户自己选。
+ * 新建单的申请时段默认选中当天所处的周期（见 defaultShiftDate）：
+ * 过了当天 0 点选第二个 tab（今天 18:00 起的周期），未过 0 点选第一个。
+ * 占道位置、占道时段仍然留空，由用户自己选。
  *
- * 草稿里的日期若已经过期（早于最早可选周期，或已过 16:00 关闭），
+ * 草稿里的日期若已经过期（早于最早可选周期），
  * 也改落到这个默认周期上，免得用户在一个已经关闭的周期上继续填。
  */
 function initialForm(): FormValue {
   const saved =
     occupy.draft && !occupy.draft.editingId ? occupy.draft.form : emptyLaborForm(auth.profile)
-  const fallback = firstOpenShift()
+  const fallback = defaultShiftDate()
   const issue = saved.date ? shiftDateIssue(saved.date) : null
   if (issue) {
     return {
@@ -93,7 +93,7 @@ function copyForm(source: Application): FormValue {
     const starts = openTimeChoices(win, 0, win.endOffset - 1)
     return keepTimes.every((hm) => starts.some((item) => item.value === hm))
   }
-  const date = fits(base.date) ? base.date : (shiftCycleStarts().find(fits) ?? firstOpenShift())
+  const date = fits(base.date) ? base.date : (shiftCycleStarts().find(fits) ?? defaultShiftDate())
   return { ...base, date, endDate: date ? nextDateISO(date) : base.endDate }
 }
 
@@ -131,7 +131,7 @@ onMounted(async () => {
   }
   editing.value = loaded
   const draft = occupy.draft
-  // 占道时间段由用户选的日期决定，不再按车辆时间反推；草稿里当日改单的原地保留
+  // 占道时段段由用户选的日期决定，不再按车辆时间反推；草稿里当日改单的原地保留
   form.value = draft && draft.editingId === editingId.value ? draft.form : formFromApp(loaded)
 })
 
@@ -181,7 +181,7 @@ async function saveDraft(): Promise<void> {
 
 async function submit(): Promise<void> {
   if (!form.value || busy.value) return
-  // 提交前先把车辆汇总回单据级字段：占道时间 = 所有车辆最早开始 ~ 最晚结束，
+  // 提交前先把车辆汇总回单据级字段：占道时段 = 所有车辆最早开始 ~ 最晚结束，
   // 占道类型跟着车辆全/半幅走（与设计稿一致，避免页面上显示的和提交的不是一份东西）
   const next = withStopSummary({ ...form.value, endDate: nextDateISO(form.value.date) })
   // 顺序与设计稿一致：先车辆与时段，再申请信息、占道位置

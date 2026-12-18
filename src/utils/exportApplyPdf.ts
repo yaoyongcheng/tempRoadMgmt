@@ -1,8 +1,8 @@
 import type { Application, MapFeature, MapLabel, OccupyType } from '@/types'
 import { SAFETY_OPTIONS } from '@/types'
 import { occupyWidthText, unitAlias, unitFullName } from './format'
-import { pointAlong, trimEnds } from './geometry'
-import { layoutBubbles, type BubbleRect, type BubbleSpec } from './bubbleLayout'
+import { pointAlong } from './geometry'
+import { layoutBubbles, type BubbleBounds, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import { bubbleHeadline, roadMapColors, stopTimeText, stopTitle, viewSegments } from './occupyView'
 import { buildAppPoints } from './points'
 import { liveDeviceOf } from './liveRoads'
@@ -195,8 +195,8 @@ function paintForm(
 
   let y = MARGIN + 48
   const x = MARGIN
-  /** 地图点位气泡推迟到最后绘制：允许气泡排到地图单元格之外，且不会被后面绘制的表单行盖住 */
-  let mapCallout: { art: MapArt; rect: BubbleRect } | null = null
+  /** 地图点位气泡推迟到最后绘制：气泡必须留在地图单元格内，不压其它表格行、也不越出表格框 */
+  let mapCallout: { art: MapArt; rect: BubbleRect; bounds: BubbleBounds } | null = null
   // 劳务端不出现「申请单位」，首行改放联系人 + 联系电话；「占道类型」整行铺开
   y = showUnit
     ? pairRow(ctx, x, y, halfW, [
@@ -215,7 +215,7 @@ function paintForm(
     x,
     y,
     innerW,
-    '占道时间',
+    '占道时段',
     [
       occupySpanText({
         date: app.date,
@@ -234,9 +234,9 @@ function paintForm(
   y = approvalRow(ctx, x, y, innerW, areaApproval)
   y = approvalRow(ctx, x, y, innerW, siteApproval)
   textRow(ctx, x, y, innerW, '备注', noteWrapped, notesH, `400 11px ${FONT}`)
-  // 气泡最后画：此时表单各行、地图、图例都已落笔，气泡（含跨出地图单元格的）在最上层，
-  // 文字不会被相邻元素盖住，也不会被纸张边缘裁切
-  if (mapCallout) paintCallouts(ctx, mapCallout.art, mapCallout.rect, PAGE_W, pageH)
+  // 气泡最后画：此时表单各行、地图、图例都已落笔，气泡压在地图上层，
+  // 但排版边界限定在地图单元格内，不遮挡其它表格行、也不越出表格框
+  if (mapCallout) paintCallouts(ctx, mapCallout.art, mapCallout.rect, mapCallout.bounds)
   return canvas
 }
 
@@ -317,7 +317,7 @@ function mapRow(
   image: HTMLImageElement | null,
   art: MapArt,
   showLegend: boolean,
-): { y: number; callout: { art: MapArt; rect: BubbleRect } | null } {
+): { y: number; callout: { art: MapArt; rect: BubbleRect; bounds: BubbleBounds } | null } {
   strokeCell(ctx, x, y, w, h)
   const legendBand = showLegend ? MAP_LEGEND_BAND : 0
   const mapAreaH = h - legendBand
@@ -347,7 +347,15 @@ function mapRow(
   if (showLegend) {
     paintDeviceLegendPill(ctx, x + w / 2, y + mapAreaH + legendBand / 2, 1, w - 16)
   }
-  return { y: y + h, callout: rect ? { art, rect } : null }
+  // 气泡可用范围 = 地图单元格内部（不含底部图例带，四边留 4px 安全边），
+  // 既不压到上方「占道时段」等表单行，也不越过表格左右边框 / 图例。
+  const bounds: BubbleBounds = {
+    minX: x + 4,
+    minY: y + 4,
+    maxX: x + w - 4,
+    maxY: y + mapAreaH - 3,
+  }
+  return { y: y + h, callout: rect ? { art, rect, bounds } : null }
 }
 
 type OccupyPiece = { kind: 'text'; text: string } | { kind: 'chip'; chip: OccupyType }
@@ -751,28 +759,19 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, sho
   )
   // 与页面详情地图一致：只给有点位的占道路段着色，按幅别取实时地图「仅显示道路」图例色
   // （全幅红 / 半幅黄）；未占道路段不叠加，保留底图原本的绿色。
-  // 全量路网：判断高亮端点是否接在路口，交叉处不留底图绿色缝
-  const network = roads.map((road) => ({
-    id: road.id,
-    points: road.geometry.points,
-    band: roadBandWidth(road.props?.width),
-  }))
   const colors = roadMapColors(app.segments)
   const selected = new Set(app.segments.map((seg) => seg.featureId))
   // 高亮线宽 = 底图绿带的完整宽度（主路 4 / 支路 2.4 个图幅单位）；
-  // 与页面详情地图（以及历史审批详情）一致：整条占道路段着色（不按 CUSTOM 子区间截断）。
-  // 端点平头（butt）；孤立端点内缩半个笔宽，路口/接驳端点外延半个笔宽盖住底图圆头绿带、
-  // 与相邻路段在交叉处拼合。
+  // 与页面详情地图一致：整条占道路段着色（不按 CUSTOM 子区间截断），
+  // 原始折线 + 圆头圆角逐点盖住底图绿带，端点与弯道外角不再露绿。
   const hot = roads
     .filter((road) => selected.has(road.id))
     .map((road) => {
       const width = roadBandWidth(road.props?.width)
-      const points = trimEnds(road.geometry.points, width / 2, { selfId: road.id, network })
-        .map((point) => point.join(','))
-        .join(' ')
+      const points = road.geometry.points.map((point) => point.join(',')).join(' ')
       return (
         `<polyline points="${points}" fill="none"` +
-        ` stroke="${colors[road.id]}" stroke-width="${width}" stroke-linecap="butt"/>`
+        ` stroke="${colors[road.id]}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`
       )
     })
     .join('')
@@ -882,16 +881,16 @@ function cropViewBox(
 
 /**
  * 地图气泡：画在**纸张坐标系**里，与页面详情地图的 .pin-bubble 完全同一套样式
- * （浅灰外框 1.4 / 圆角 6 / 白底轻阴影 / 文字全黑：标题 12 常规 400 + 高亮 700，
+ * （蓝色外框 + 平滑尾角统一轮廓 / 圆角 5 / 白底轻阴影 / 文字全黑：标题 11 常规 400 + 高亮 700，
  * 副标题 11 整行 700 / 行高 17 / 最小高 46 / 引线 1.2 圆头黑色且贴到图例符号外缘），
- * 位置统一交给共享的 bubbleLayout。纸张边界兜底裁切，任何气泡都不会被纸边切掉。
+ * 位置统一交给共享的 bubbleLayout，排版边界限定在地图单元格内部：
+ * 气泡不遮挡表格其它行、不超出表格框，也不盖住地图底部图例。
  */
 function paintCallouts(
   ctx: CanvasRenderingContext2D,
   art: MapArt,
   rect: { x: number; y: number; w: number; h: number },
-  pageW: number,
-  pageH: number,
+  bounds: BubbleBounds,
 ): void {
   const vb = art.bounds
   const vbW = Math.max(1, vb.maxX - vb.minX)
@@ -925,13 +924,12 @@ function paintCallouts(
     w: item.w * k,
     h: item.h * k,
   }))
-  // 边界是整张纸（四周留 4px 安全边），不是地图单元格：
-  // 气泡允许排到地图图幅之外（纸张空白 / 页边），但完整落在纸内；
-  // 所有气泡最后绘制且不裁剪，跨出地图单元格的部分也完整可见。
+  // 边界是地图单元格内部（由 mapRow 传入）：气泡不能排到地图单元格之外，
+  // 不遮挡表格其它行文字，也不会超出表格框或盖住底部图例。
   const placed = layoutBubbles(
     specs,
     dots,
-    { minX: 4, minY: 4, maxX: pageW - 4, maxY: pageH - 4 },
+    bounds,
     { inset: 0, gap: 9, leaderInset: 6, spacing: 4, obstacles },
   )
 

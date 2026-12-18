@@ -32,8 +32,9 @@ export const DEVICE_MARKER_SCALE = 1.2
 /**
  * 点位符号外框（白色描边线）宽度相对符号半径的比例。
  * 只是给符号本身描一圈线，不加白色底圈；页面与导出 PDF 共用同一口径。
+ * 0.18 的细描边既能和道路底色分开，又不会吃掉五角星等细长形状的彩色轮廓。
  */
-export const DEVICE_MARKER_OUTLINE_RATIO = 0.42
+export const DEVICE_MARKER_OUTLINE_RATIO = 0.18
 
 /** 地图图例符号的外接宽度（图幅单位）：绿色路带宽度 × 1.2 */
 export function deviceMarkerWidth(widthM: number | undefined | null): number {

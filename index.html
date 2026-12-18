@@ -5,7 +5,7 @@
   <!-- viewport-fit=cover：刘海屏 / 灵动岛 / 底部手势条交给 env(safe-area-inset-*) 处理 -->
   <meta
     name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no, viewport-fit=cover"
   />
   <title>水平交通临时占道综合管理系统</title>
   <meta name="description" content="水平交通临时占道申请、审批、占道总图与现场投诉 · 移动端" />
@@ -49,7 +49,12 @@
     body {
       margin: 0;
       padding: 0;
-      background: #eef4ff;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      /* 与「云构智策」品牌图标 / iOS 启动图 / manifest background_color 同色，
+         启动图 → 启动骨架 → 首屏全程不出现浅色闪屏 */
+      background: #0b1a2b;
     }
     #boot {
       position: fixed;
@@ -60,7 +65,7 @@
       align-items: center;
       justify-content: center;
       gap: 18px;
-      background: linear-gradient(180deg, #eaf2ff, #f7faff 60%);
+      background: #0b1a2b;
       transition: opacity 0.26s ease;
       -webkit-user-select: none;
       user-select: none;
@@ -72,15 +77,14 @@
     }
     #boot img {
       display: block;
-      width: 84px;
-      height: 84px;
+      width: 88px;
+      height: 88px;
       border-radius: 20px;
-      box-shadow: 0 10px 24px rgba(59, 124, 255, 0.22);
     }
     #boot-tip {
       margin: 0;
-      color: #5c7ba6;
-      font-size: 15px;
+      color: #9fb3c8;
+      font-size: 13px;
       line-height: 1.6;
       font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
     }
@@ -88,7 +92,7 @@
 </head>
 <body>
   <div id="boot" aria-hidden="true">
-    <img src="/pwa-192x192.png" width="84" height="84" alt="" />
+    <img src="/pwa-192x192.png" width="88" height="88" alt="" />
     <p id="boot-tip">正在加载占道数据…</p>
   </div>
 

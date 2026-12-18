@@ -56,6 +56,7 @@ function readLiveTab(): LiveTab {
   }
 }
 const tab = ref<LiveTab>(readLiveTab())
+const tabIndex = computed(() => Math.max(0, LIVE_TABS.findIndex((item) => item.id === tab.value)))
 watch(tab, (value) => {
   try {
     localStorage.setItem(LIVE_TAB_KEY, value)
@@ -183,7 +184,13 @@ const emptyHint = computed(() => {
       </p>
 
       <!-- 显示档位：替代原右上角「占道信息」按钮，样式与占道总图班次 tab 一致 -->
-      <div class="overview-shifts live-tabs" role="tablist" aria-label="占道显示">
+      <div
+        class="overview-shifts live-tabs"
+        role="tablist"
+        aria-label="占道显示"
+        :style="{ '--tab-count': LIVE_TABS.length, '--tab-index': tabIndex }"
+      >
+        <span class="shift-indicator" aria-hidden="true"></span>
         <button
           v-for="item in LIVE_TABS"
           :key="item.id"

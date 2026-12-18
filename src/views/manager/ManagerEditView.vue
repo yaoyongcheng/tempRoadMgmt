@@ -129,8 +129,8 @@ function confirmSave(): void {
   </AppShell>
 
   <AppShell v-else title="编辑本单" :back="detailBack" back-fixed>
-    <!-- 与「新建占道申请」同一套 8 行表单：单位/联系人/电话与申请时段只读（与审批详情一致），
-         占道时间随车辆汇总，占道位置点开整页跳选段子页 -->
+    <!-- 与「新建占道申请」同一套 8 行表单：申请时段为两个周期 tab（默认选中单据原周期），
+         占道时段随车辆汇总，占道位置点开整页跳选段子页 -->
     <div id="edit-form">
       <OccupyForm
         :value="form"

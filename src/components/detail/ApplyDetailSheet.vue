@@ -23,9 +23,12 @@ import StatusPill from '@/components/ui/StatusPill.vue'
  * 劳务是撤回 / 重提，管理端是驳回 / 通过。所以这里把主体收成一份组件，
  * 两个页面各自只负责外壳（AppShell）与操作条，样式与交互不会再各演化一套。
  *
- * 版面与「选择占道位置」同一套：地图在上、白色抽屉固定浮在下方。
- * 详情两页的抽屉**固定在第一级高度不变**（不能拖也不能收起），内容在抽屉内部滚动查看；
- * 上方地图高度 / 位置 / 缩放恒定，点地图、缩放、平移都不会影响抽屉与地图。
+ * 详情的版面是「单页整体滚动」：地图在上、白色信息面板紧贴地图下方，二者同在
+ * `.sheet-work` 这一条纵向滚动容器里，手指上滑 / 下滑时地图与抽屉作为整体同步滚动，
+ * 没有各自独立的滚动区，也不会互相错位或遮挡。
+ *
+ * 地图默认只读：未点右上角「全屏」前禁用缩放 / 拖动 / 平移（`interactive=false`），
+ * 地图区域上的纵向滑动直接交给页面整体滚动；只有进入全屏后才开启地图交互。
  */
 // 注意：showUnit 必须显式给默认值。Vue 对未传的 Boolean prop 默认按 false 处理，
 // 不写 withDefaults 的话管理端（不传该 prop）也会跟着隐藏单位。
@@ -54,18 +57,36 @@ const map = useMapStore()
 const workEl = ref<HTMLElement | null>(null)
 const {
   workH,
+  workW,
   openH,
   full: mapFull,
   toggleFull,
 } = useMapSheet(workEl)
 
+/** 底图取景比例（高 / 宽）：当前底图 viewBox 为 0 0 400 308，解析失败按同一比例兜底 */
+const mapAspect = computed(() => {
+  const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
+  const w = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+  const h = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 308
+  return h / w
+})
+
 /**
- * 地图高度 = 容器高 - 第一级抽屉高（固定值，不跟抽屉拖动/收起变化）。
- * 抽屉是浮层，地图区域恒定，缩放和平移都不受影响。
+ * 地图区域高度：
+ * - 全屏：占满容器；
+ * - 普通态：在「首屏可用高度（容器高 - 第一级抽屉高）」内，按底图取景比例取高。
+ *
+ * 底图是横向取景（400×308），而主屏独立窗口没有浏览器地址栏，可用高度更大；
+ * 若容器仍按首屏高度硬撑，SVG 会以 meet 等比居中，在地图上下各留一大块纯灰空白。
+ * 改为按底图比例自适应后，地图画面正好铺满容器，白面板紧贴地图下缘，无多余留白；
+ * 可用高度不足时仍以可用高度封顶，普通浏览器短视口下不会挤压下方信息。
  */
 const mapH = computed(() => {
   if (!workH.value) return 0
-  return mapFull.value ? workH.value : Math.max(0, workH.value - openH.value)
+  if (mapFull.value) return workH.value
+  const avail = Math.max(0, workH.value - openH.value)
+  const fit = workW.value > 0 ? Math.round(workW.value * mapAspect.value) : 0
+  return fit > 0 ? Math.min(avail, fit) : avail
 })
 /** 有占道点位时才出图例；地图太矮时收起图例，避免压住气泡 */
 const hasPoints = computed(() => points.value.length > 0)
@@ -77,6 +98,23 @@ const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
 function resetMap(): void {
   mapRef.value?.reset()
 }
+
+/**
+ * 退出全屏时把地图视图复位到初始化状态（x=0 / y=0 / scale=1）。
+ *
+ * 全屏期间允许缩放和平移，视图状态 tf 保存在地图组件内部；退出全屏只改变地图容器尺寸，
+ * 若不复位，全屏时累积的缩放与偏移会被带回原页面，并按较小的视口重新夹取，表现为原页面
+ * 地图被意外放大、缩小或移出原位。等容器尺寸切回后再复位（flush: 'post'），并用 silent
+ * 避免把这次程序化复位误报成用户缩放。
+ */
+watch(
+  mapFull,
+  (full) => {
+    if (full) return
+    mapRef.value?.reset({ silent: true })
+  },
+  { flush: 'post' },
+)
 
 /* ------------------------------ 申请点位 ------------------------------ */
 
@@ -143,7 +181,7 @@ watch(
 
 <template>
   <div ref="workEl" :class="mapFull ? 'sheet-work is-full' : 'sheet-work'">
-    <div class="map-stage" :style="mapH ? { height: mapH + 'px' } : undefined">
+    <div class="map-stage" :style="!mapFull && mapH ? { height: mapH + 'px' } : undefined">
       <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
       <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
         {{ mapFull ? '退出全屏' : '全屏' }}
@@ -155,6 +193,7 @@ watch(
         :markers="appMarkers"
         :point-bubbles="appBubbles"
         :marker-draggable="false"
+        :interactive="mapFull"
         :tap-locked="mapFull"
         :show-reset="false"
       />
@@ -168,11 +207,7 @@ watch(
     </div>
 
     <!-- 信息抽屉：与「选择占道位置」同一个抓手 / 档位 / 动画 -->
-    <div
-      v-if="!mapFull"
-      class="sheet-panel is-fixed"
-      :style="{ height: openH ? openH + 'px' : undefined }"
-    >
+    <div v-if="!mapFull" class="sheet-panel is-fixed">
       <div class="sheet-grab is-fixed">
         <i aria-hidden="true" />
         <b>单据信息</b>
@@ -203,7 +238,7 @@ watch(
           <OccupySummary roads-only :app="app" :features="map.features" />
         </section>
 
-        <!-- 申请内容：字段与顺序按设计稿（单位 / 联系人 / 原因 / 申请时段 / 占道时间 / 安全措施） -->
+        <!-- 申请内容：字段与顺序按设计稿（单位 / 联系人 / 原因 / 申请时段 / 占道时段 / 安全措施） -->
         <section class="block">
           <h3>申请内容</h3>
           <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ unitFullName(app) || '—' }}</b></div>
@@ -214,7 +249,7 @@ watch(
             <b>{{ applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime }) }}</b>
           </div>
           <div class="kv">
-            <span>占道时间</span>
+            <span>占道时段</span>
             <b>{{
               occupySpanText({
                 date: app.date,

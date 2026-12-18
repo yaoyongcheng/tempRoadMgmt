@@ -39,7 +39,26 @@ export function applyUpdate(): void {
 }
 
 export function registerServiceWorker(): void {
-  if (!import.meta.env.PROD) return
+  if (!import.meta.env.PROD) {
+    /*
+     * 开发期不注册 SW，并清掉设备上可能残留的旧开发版 SW / 缓存：
+     * 开发服务器重启或依赖重优化后，旧 SW 预缓存的 index.html 仍指向旧模块，
+     * 手机主屏书签会一直停在旧壳上，点懒加载页面（如「新建占道申请」）没有反应。
+     */
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((reg) => reg.unregister().catch(() => false))))
+        .catch(() => undefined)
+    }
+    if ('caches' in window) {
+      void caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key).catch(() => false))))
+        .catch(() => undefined)
+    }
+    return
+  }
   if (!('serviceWorker' in navigator)) return
 
   window.addEventListener('load', () => {
@@ -61,10 +80,15 @@ export function registerServiceWorker(): void {
         })
 
         const check = () => reg.update().catch(() => undefined)
+        // 启动后立刻检查一次：从主屏书签打开时系统可能很久不刷新缓存，
+        // 不主动 update 的话现场设备会一直停留在旧版本（旧版本与新版本表现不一致）。
+        check()
         window.setInterval(check, UPDATE_INTERVAL)
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') check()
         })
+        // iOS 主屏 PWA 从后台恢复走 pageshow 的情况比 visibilitychange 更稳定，两条都兜住
+        window.addEventListener('pageshow', check)
       })
       .catch((error) => {
         console.warn('[pwa] Service Worker 注册失败', error)

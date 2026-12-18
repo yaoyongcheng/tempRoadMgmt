@@ -62,8 +62,8 @@ export default defineConfig({
         orientation: 'portrait',
         // 与页面顶栏同色，避免 iOS 状态栏出现深色带
         theme_color: '#ffffff',
-        // 与 index.html 的启动骨架同色，启动全程不白闪
-        background_color: '#eef4ff',
+        // 与 index.html 启动骨架、iOS 启动图同色（云构智策图标品牌深蓝），启动全程不白闪
+        background_color: '#0b1a2b',
         categories: ['business', 'productivity'],
         prefer_related_applications: false,
         icons: [
@@ -83,7 +83,10 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // 单页应用导航回退
         navigateFallback: '/index.html',
+        // 新 SW 接管后立刻清理旧预缓存，旧 chunk 不会被继续当作外壳返回
         cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
         runtimeCaching: [
           {
             // 业务图片（投诉照片、导出图）走运行时缓存
@@ -98,8 +101,10 @@ export default defineConfig({
         ],
       },
 
-      // 开发期也能看到 manifest 与 SW，便于真机调试
-      devOptions: { enabled: true },
+      // 开发期不再注册 SW：dev 预缓存的 index.html 与按需编译模块容易对不上，
+      // 手机主屏书签会长期停在旧壳上（懒加载页面打不开）。真机验证 PWA 用 preview。
+      // 残留的旧开发版 SW 由 src/utils/pwa.ts 在开发环境启动时主动清掉。
+      devOptions: { enabled: false },
     }),
   ],
 

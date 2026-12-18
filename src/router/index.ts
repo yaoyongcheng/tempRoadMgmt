@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { updatePageTransition } from '@/utils/pageTransition'
+import { isChunkLoadError, recoverFromAssetError, rememberRecoveryTarget } from '@/utils/chunkRecovery'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -144,6 +145,24 @@ export const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
+/** 预热最多等这么久：接口慢 / 断网时不能让页面跳转一直卡在路由守卫里 */
+const PREHEAT_TIMEOUT = 1500
+
+function waitAtMost(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = 0
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      resolve()
+    }
+    timer = window.setTimeout(finish, ms)
+    promise.then(finish, finish)
+  })
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   // 刷新页面时先校验令牌，避免用过期身份进入页面
@@ -164,11 +183,24 @@ router.beforeEach(async (to) => {
   if (allowed && !allowed.includes(auth.role)) {
     return { path: home, replace: true }
   }
-  // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口
-  const map = useMapStore()
-  const meta = useMetaStore()
-  await Promise.all([map.ensure(), meta.ensure()])
+  // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口。
+  // 占道总图首屏由 overview-bundle 一次带回 site + meta，不再在这里串行预热两次请求。
+  if (to.name !== 'overview') {
+    const map = useMapStore()
+    const meta = useMetaStore()
+    await waitAtMost(Promise.all([map.ensure(), meta.ensure()]), PREHEAT_TIMEOUT)
+  }
   return true
+})
+
+/**
+ * 懒加载路由分包失败（旧页面 / 旧 SW 壳引用已被替换的旧 chunk）时，
+ * 清掉旧缓存并整页重载到最新版本，而不是让用户点了按钮毫无反应。
+ */
+router.onError((error, to) => {
+  if (!isChunkLoadError(error)) return
+  if (to?.fullPath) rememberRecoveryTarget(to.fullPath)
+  recoverFromAssetError()
 })
 
 router.afterEach((to, from) => {

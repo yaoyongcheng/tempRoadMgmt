@@ -246,8 +246,8 @@ export function nextShiftEnd(start: string): string {
 /**
  * 申请时段是「某日 18:00 → 次日 18:00」这样一个周期。
  *
- * 可选范围按设计稿：18:00 之前还算昨天的周期没结束，所以最早能选昨日；
- * 18:00 之后昨日周期已结束，只能从今日起选。最远只看未来 3 日（今天 + 2）。
+ * 可选范围：18:00 之前还算昨天的周期没结束，所以最早能选昨日；
+ * 18:00 之后昨日周期已结束，只能从今日起选。只保留最早的两个周期。
  */
 export function earliestShiftDate(now = new Date()): string {
   const start = startOfDay(now)
@@ -256,17 +256,16 @@ export function earliestShiftDate(now = new Date()): string {
   return toISODate(now.getTime() >= cutoff.getTime() ? start : addDays(start, -1))
 }
 
-/** 最远只能选今天、明天、后天 */
+/** 最远只能选最早起的两个周期（不再提供四段选择） */
 export function latestShiftDate(now = new Date()): string {
-  return toISODate(addDays(startOfDay(now), 2))
+  return toISODate(addDays(parseISODate(earliestShiftDate(now)), 1))
 }
 
-/** 周期在结束日当天 16:00 关闭：16:00 之后不再接受这个周期的申请 */
-export function isShiftClosed(date: string, now = new Date()): boolean {
-  if (nextDateISO(date) !== todayISO(now)) return false
-  const cutoff = startOfDay(now)
-  cutoff.setHours(16, 0, 0, 0)
-  return now.getTime() >= cutoff.getTime()
+/** 周期不再按 16:00 关闭：保留函数兼容旧调用，始终返回 false */
+export function isShiftClosed(_date: string, _now = new Date()): boolean {
+  void _date
+  void _now
+  return false
 }
 
 /** 周期能不能选；null 表示合法 */
@@ -275,12 +274,11 @@ export function shiftDateIssue(date: string, now = new Date()): string | null {
   if (date < earliestShiftDate(now)) {
     return now.getHours() >= 18 ? '已过 18:00，请选择下一个周期' : '不能选择更早的周期'
   }
-  if (isShiftClosed(date, now)) return '已过 16:00，请选择下一个周期'
-  if (date > latestShiftDate(now)) return '最多只能选择未来 3 日内的周期'
+  if (date > latestShiftDate(now)) return '最多只能选择未来 1 日内的周期'
   return null
 }
 
-/** 可选周期起点，按时间升序 */
+/** 可选周期起点，按时间升序：只保留最早的两个周期 */
 export function shiftCycleStarts(now = new Date()): string[] {
   const last = latestShiftDate(now)
   const out: string[] = []
@@ -293,13 +291,22 @@ export function shiftCycleStarts(now = new Date()): string[] {
 }
 
 /**
- * 默认周期：可选周期里的第一个，若它已关闭（结束日 16:00 之后）就顺延到下一个。
+ * 默认周期：当天所处的那个周期（18:00 前是昨日起的，18:00 后是今日起的）。
  *
- * 新建申请直接用这个值预填「申请时段」，不用用户先点一次；
- * 16:00 之前默认昨天起的周期，16:00 之后自动落到今天起的那个。
+ * 两个 tab 按 shiftCycleStarts 排：00:00–18:00（已过当天 0 点）选第二个 tab，
+ * 18:00–24:00（当前周期刚在当天 18:00 开始、尚未过 0 点）选第一个 tab。
+ * 两种情况落到的都是「今天起的 18:00 周期」，因此直接取 today 那一项。
  */
+export function defaultShiftDate(now = new Date()): string {
+  const starts = shiftCycleStarts(now)
+  const today = todayISO(now)
+  if (starts.includes(today)) return today
+  return now.getHours() < 18 ? (starts[1] ?? starts[0] ?? '') : (starts[0] ?? '')
+}
+
+/** 历史命名：默认周期，等价于 defaultShiftDate */
 export function firstOpenShift(now = new Date()): string {
-  return shiftCycleStarts(now).find((date) => !isShiftClosed(date, now)) ?? ''
+  return defaultShiftDate(now)
 }
 
 /** 申请时段文案：12月9日 18:00 至 12月10日 18:00 */
@@ -335,13 +342,13 @@ export function cycleStartOf(value: {
   return toISODate(addDays(parseISODate(value.date), -1))
 }
 
-/** 申请时段文案（由单据的日期推出，与占道时间的钟点无关） */
+/** 申请时段文案（由单据的日期推出，与占道时段的钟点无关） */
 export function applyPeriodText(value: { date: string; endDate?: string; startTime?: string }): string {
   const start = cycleStartOf(value)
   return start ? shiftWindowText(start) : ''
 }
 
-/** 占道时间文案：车辆的起止钟点带日期，中间用「至」 */
+/** 占道时段文案：车辆的起止钟点带日期，中间用「至」 */
 export function occupySpanText(value: {
   date: string
   endDate?: string
@@ -475,7 +482,7 @@ export function windowRangeText(win: ShiftWindow, start: string, end: string): s
   return `${windowTimeLabel(win, start, 'start')}–${windowTimeLabel(win, end, 'end')}`
 }
 
-/* ------------------------------ 占道时间（车辆汇总） ------------------------------ */
+/* ------------------------------ 占道时段（车辆汇总） ------------------------------ */
 
 /** 申请时段那个固定窗口：所选日 18:00 → 次日 18:00 */
 export function shiftCycleWindow(startDate: string): ShiftWindow {

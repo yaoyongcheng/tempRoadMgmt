@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type { MapFeature, MapGeneratorOutput, MapLabel } from '@/types'
-import { loadSiteMap } from '@/api/map'
+import { loadSiteMap, toMapOutput } from '@/api/map'
 import { ApiError } from '@/api/http'
+import type { SiteMapVO } from '@/api/vo'
 
 const EMPTY: MapGeneratorOutput = {
   version: '',
@@ -304,6 +305,16 @@ export const useMapStore = defineStore('map', () => {
     return load(false)
   }
 
+  /**
+   * 用批量接口（overview-bundle）里附带的地图数据直接填充 store，
+   * 与 `load()` 写同一份结构；总图首屏因此不必再单独请求 /map/site。
+   */
+  function applySite(vo: SiteMapVO): void {
+    output.value = toMapOutput(vo)
+    loaded.value = true
+    error.value = ''
+  }
+
   function feature(id: string): MapFeature | undefined {
     return output.value.features.find((item) => item.id === id)
   }
@@ -326,6 +337,7 @@ export const useMapStore = defineStore('map', () => {
     error,
     load,
     ensure,
+    applySite,
     feature,
     roadLength,
   }

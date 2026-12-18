@@ -1,4 +1,11 @@
 /**
+ * ⚠️ 已停用（2026-12-18）：本项目图标已统一为「云构智策」品牌图标，
+ *    与 xycDigitalMap 项目一致。public/ 下 7 张图标与 startup/ 启动图
+ *    均来自品牌母图 scripts/assets/app-icon-1024.png，勿再运行本脚本，
+ *    否则会把图标覆盖回旧版蓝色透视道路图案。
+ *    重新出图请用 `python scripts/render-icons.py`（需 Pillow）。
+ *
+ * ---- 以下为旧版说明（仅备查）----
  * PWA 图标与 iOS 启动图生成器（零依赖）
  *
  * 现场离线环境不一定有图像处理库，这里用 zlib + 手写 PNG 编码直接产出：
@@ -20,6 +27,13 @@ import { deflateSync } from 'node:zlib'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+// 保护：默认不再生成旧版道路图标，避免误运行 `npm run icons` 把品牌图标覆盖回去
+if (!process.argv.includes('--force-legacy')) {
+  console.error('generate-icons.mjs 已停用：当前图标为「云构智策」品牌套件，来源 scripts/assets/app-icon-1024.png。')
+  console.error('如确需重出旧版蓝色道路图标，请运行：node scripts/generate-icons.mjs --force-legacy')
+  process.exit(0)
+}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PUBLIC = resolve(ROOT, 'public')

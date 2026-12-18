@@ -198,7 +198,7 @@ function splitTime(text: string): [string, string] {
  *
  * 后端按「本单在这条路上」切出了里程段与车辆点位（vo.stops），这里还原成一条
  * 只有单个路段的 Application，卡片就能用与申请列表、详情页同一套
- * 「路段 + 车辆行」版式渲染（含申请单位、申请原因、申请时段、占道时间）。
+ * 「路段 + 车辆行」版式渲染（含申请单位、申请原因、申请时段、占道时段）。
  */
 export function mapOverviewApplication(vo: OverviewApplicationVO, road: OverviewRoadVO, date: string): Application {
   const [startTime, endTime] = splitTime(vo.time)

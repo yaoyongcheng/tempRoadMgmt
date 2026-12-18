@@ -12,14 +12,15 @@ import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } 
 import { roadLengthM } from '@/utils/format'
 import { occupyRoadColor, roadPaletteColor, stopTitle } from '@/utils/occupyView'
 import { liveDeviceOf } from '@/utils/liveRoads'
+import { isStandalone } from '@/utils/standalone'
 import {
   defaultOpenStop,
-  firstOpenShift,
+  defaultShiftDate,
   nextDateISO,
   offsetHm,
   offsetOf,
-  openTimeChoices,
   shiftCycleWindow,
+  shiftTimeChoices,
   shiftDateIssue,
   shiftWindowText,
   todayISO,
@@ -102,6 +103,7 @@ const pending = ref(false)
 const workEl = ref<HTMLElement | null>(null)
 const {
   workH,
+  workW,
   panelH,
   openH,
   stop: panelStop,
@@ -117,25 +119,73 @@ const {
   onGrabClick,
 } = useMapSheet(workEl)
 
+/** 底图取景比例（高 / 宽）：与审批详情页同一口径（当前 viewBox 0 0 400 308） */
+const mapAspect = computed(() => {
+  const parts = map.viewBox.trim().split(/[\s,]+/).map(Number)
+  const w = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+  const h = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 308
+  return h / w
+})
+
 /**
- * 地图窗口高度：始终占满抽屉上方区域（容器高 - 当前抽屉高）。
- * 抽屉移到最底端时窗口向下长开占满空出来的区域，但内容排版高度不跟着变。
+ * 场保「编辑本单 → 占道位置」且运行在手机浏览器（带地址栏、非主屏独立窗口）时：
+ * 初始地图至少保持与审批详情页一致的比例高度（宽度 × 底图高宽比）。
+ * 抽屉改为覆盖在地图下缘之上，不再为了不和地图重叠而把地图压矮；
+ * 主屏书签 / 独立窗口以及其他进入方式（劳务端选道）维持原布局，避免回归。
+ */
+const managerBrowserSheet = computed(() => managerMode.value && !isStandalone())
+const detailMapH = computed(() => {
+  if (!workH.value) return 0
+  const fit = workW.value > 0 ? Math.round(workW.value * mapAspect.value) : 0
+  return fit > 0 ? Math.min(workH.value, fit) : 0
+})
+
+/**
+ * 地图窗口高度：默认占满抽屉上方区域（容器高 - 当前抽屉高）；
+ * 场保手机浏览器流程下再以审批详情页地图高度为下限（允许抽屉遮挡部分地图），
+ * 可用高度本身更大时仍按原逻辑铺到抽屉顶边，不留空隙。
  */
 const mapStageH = computed(() => {
   if (!workH.value) return 0
-  return mapFull.value ? workH.value : Math.max(0, workH.value - panelH.value)
+  if (mapFull.value) return workH.value
+  const base = Math.max(0, workH.value - panelH.value)
+  if (managerBrowserSheet.value) {
+    return Math.min(workH.value, Math.max(base, detailMapH.value))
+  }
+  return base
 })
 
 /** 地图内容排版高度：锁定为第一级抽屉时的窗口高度，位置 / 缩放 / 气泡不随抽屉移动 */
 const mapLayoutH = computed(() => {
   if (!workH.value) return 0
-  return mapFull.value ? workH.value : Math.max(0, workH.value - openH.value)
+  if (mapFull.value) return workH.value
+  const base = Math.max(0, workH.value - openH.value)
+  if (managerBrowserSheet.value) {
+    return Math.min(workH.value, Math.max(base, detailMapH.value))
+  }
+  return base
 })
 
 /** 抽屉收到底端时地图窗口的最大高度：长开的多余区域允许用户拖动地图进入 */
 const mapPanH = computed(() => {
   if (!workH.value) return 0
-  return mapFull.value ? workH.value : Math.max(0, workH.value - SHEET_PEEK_H)
+  if (mapFull.value) return workH.value
+  const base = Math.max(0, workH.value - SHEET_PEEK_H)
+  if (managerBrowserSheet.value) {
+    return Math.min(workH.value, Math.max(base, mapLayoutH.value))
+  }
+  return base
+})
+
+/**
+ * 抽屉压住地图的高度（px）：仅场保手机浏览器流程、且抽屉确实盖到地图下缘时非 0。
+ * 传给地图用于把点位气泡排到抽屉上方；图例也同步上移同样的距离，
+ * 避免地图尺寸放大后气泡/图例被抽屉挡住（抽屉本身仍可正常覆盖地图下缘）。
+ */
+const sheetMapInset = computed(() => {
+  if (!managerBrowserSheet.value || mapFull.value || !workH.value) return 0
+  const visible = Math.max(0, workH.value - panelH.value)
+  return Math.max(0, mapStageH.value - visible)
 })
 
 /**
@@ -190,6 +240,23 @@ const tabEls = new Map<string, HTMLElement>()
 function resetMap(): void {
   mapRef.value?.reset()
 }
+
+/**
+ * 退出全屏时把地图视图复位到初始化状态（x=0 / y=0 / scale=1）。
+ *
+ * 与申请详情 / 审批详情同一处理：全屏期间缩放/平移后的视图保存在地图组件内部，
+ * 退出全屏只改变容器尺寸；若不复位，旧的缩放与偏移会被带回并重新夹取，
+ * 表现为原页面地图被意外放大/缩小或位移。等容器尺寸切回后再复位（flush: 'post'），
+ * 并用 silent 避免误触发 onMapAct 把下方面板收起。
+ */
+watch(
+  mapFull,
+  (full) => {
+    if (full) return
+    mapRef.value?.reset({ silent: true })
+  },
+  { flush: 'post' },
+)
 
 const segmentIds = computed(() => form.value.segments.map((seg) => seg.featureId))
 
@@ -349,7 +416,7 @@ const markers = computed(() =>
 
 /**
  * 申请时段由新建页先选好：这里不再改日期，只校验它还有效。
- * 新页面会把默认时段（第一个可选周期）在初始化时就写进草稿；万一草稿里没有
+ * 新页面会把默认时段（当天所处的周期）在初始化时就写进草稿；万一草稿里没有
  * （比如直接打开选段页），这里用同一个默认周期兜底，而不是把用户退回新建页。
  * 只有「草稿里的周期已经关闭」才退回重选。
  */
@@ -366,7 +433,7 @@ function normalizeDate(): void {
     return
   }
   if (!form.value.date) {
-    const fallback = firstOpenShift()
+    const fallback = defaultShiftDate()
     if (!fallback) {
       ui.toast('请先选择申请时段')
       router.replace(back.value)
@@ -389,12 +456,11 @@ onMounted(normalizeDate)
 
 /**
  * 可选时间窗口 = 申请时段「所选日 18:00 → 次日 18:00」。
- * 车辆时间只能在这个窗口里选，而且已经过去的钟点不再出现在滚轮里，
- * 因此车辆时段既不会落到申请时段之外，也不会选到过去。
+ * 窗口内每一分钟都可选（允许选择已经过去的时间），但不能越出申请时段。
  */
 const timeWindow = computed(() => shiftCycleWindow(form.value.date || todayISO()))
 
-/** 新车辆的默认时段：还能选的最早开始 → 本周期终点 18:00 */
+/** 新车辆的默认时段：当前时刻起 → 本周期终点 18:00（管理端历史单据从窗口起点开始） */
 function defaultSlot(): { startTime: string; endTime: string } | null {
   return managerMode.value
     ? defaultOpenStop(timeWindow.value, PAST_ALLOWED)
@@ -416,20 +482,18 @@ const pickedStop = computed(() =>
 /**
  * 选择范围（都在「所选日 18:00 ~ 次日 18:00」这个窗口内，小时和分钟都能选）：
  *
- * - 开始时间：窗口内、当前时刻之后的每一分钟（最晚到次日 17:59，给结束留 1 分钟）；
+ * - 开始时间：窗口内每一分钟（0 ~ endOffset-1，给结束留 1 分钟）；
  * - 结束时间：只从「该车开始时间 + 1 分钟」起，到次日 18:00 止。
  *
- * 滚轮里既没有早于当前时刻的格子，也没有早于或等于开始时间的格子，
- * 所以既不会选到过去，也不会出现倒序，选完不需要再纠正。
+ * 不按当前时刻过滤，已过去的时间也可以选；滚轮里仍然只有窗口内、且晚于开始时间的格子。
  */
 const pickerChoices = computed<TimeChoice[]>(() => {
   const role = timePicker.value?.role
   const win = timeWindow.value
   if (!role) return []
-  const now = managerMode.value ? PAST_ALLOWED : new Date()
-  if (role === 'start') return openTimeChoices(win, 0, win.endOffset - 1, now)
+  if (role === 'start') return shiftTimeChoices(win, 0, win.endOffset - 1)
   const start = pickedStop.value ? offsetOf(pickedStop.value.startTime, 'start', win) : 0
-  return openTimeChoices(win, Math.min(start + 1, win.endOffset), win.endOffset, now)
+  return shiftTimeChoices(win, Math.min(start + 1, win.endOffset), win.endOffset)
 })
 
 const pickerValue = computed(() => {
@@ -443,11 +507,11 @@ const pickerTitle = computed(() => (timePicker.value?.role === 'end' ? '结束�
 
 const pickerHint = computed(() => {
   const choices = pickerChoices.value
-  if (!choices.length) return '当前周期已经没有可选的占道时间'
+  if (!choices.length) return '当前周期已经没有可选的占道时段'
   const first = choices[0].label
   const last = choices[choices.length - 1].label
   if (timePicker.value?.role === 'end') return `可选范围：${first} 至 ${last}，小时和分钟都可选`
-  return `可选范围：${first} 至 ${last}，已过去的时间不可选`
+  return `可选范围：${first} 至 ${last}，小时和分钟都可选`
 })
 
 function openTimePicker(featureId: string, stopId: string, role: 'start' | 'end'): void {
@@ -485,24 +549,21 @@ function timeLabelOf(hm: string, role: 'start' | 'end'): string {
 }
 
 /**
- * 存量数据（改过申请时段、旧单据）可能落在窗口外或已经过去：
- * 进来时夹回「当前还能选的」范围内，避免卡片显示一个滚轮里根本选不到的时间。
+ * 存量数据（改过申请时段、旧单据）可能落在窗口外：
+ * 进来时按「申请时段范围内」夹回窗口内，过去的时间不再被调整。
  */
 function normalizeStopTimes(): void {
   if (!form.value.date) return
   // 管理端编辑历史单据：这些时间已经生效、不允许被"当前可选范围"改掉
   if (managerMode.value) return
   const win = timeWindow.value
-  const openStarts = openTimeChoices(win, 0, win.endOffset - 1)
-  if (!openStarts.length) return
-  const floor = openStarts[0].offset
   for (const seg of form.value.segments) {
     for (const stop of seg.stops ?? []) {
       const start = offsetOf(stop.startTime, 'start', win)
       const end = offsetOf(stop.endTime, 'end', win)
-      // 已过去的开始时间：挪到「当前还能选的最早一格」（设计稿同口径）
-      const nextStart = Math.min(Math.max(start, floor), win.endOffset - 1)
-      // 结束时间已经过去或早于开始：改成本周期终点 18:00，而不是只留 1 分钟
+      // 开始时间只保证落在申请时段窗口内（含已经过去的时间）
+      const nextStart = Math.max(0, Math.min(start, win.endOffset - 1))
+      // 结束时间早于开始或越出窗口：改成本周期终点 18:00
       const nextEnd =
         end > nextStart && end <= win.endOffset ? end : win.endOffset
       if (nextStart === start && nextEnd === end) continue
@@ -517,7 +578,7 @@ function normalizeStopTimes(): void {
 onMounted(normalizeStopTimes)
 
 /**
- * 占道日期变了（在新建页改「占道时间段」）：时间窗口整体平移，
+ * 占道日期变了（在新建页改「占道时段段」）：时间窗口整体平移，
  * 已有车辆的时段要按新窗口重新夹一遍，保证仍然落在申请时间段内。
  */
 watch(
@@ -552,7 +613,7 @@ const vehicleLegend = computed(() =>
 
 /**
  * 占道信息汇总：只列已经有车辆的路段，每台车一行
- * （类型 + 全/半幅 + 数量 + 自己的占道时间）。与卡片同一份数据，不会两边不一致。
+ * （类型 + 全/半幅 + 数量 + 自己的占道时段）。与卡片同一份数据，不会两边不一致。
  */
 const summaryRows = computed(() =>
   form.value.segments
@@ -621,7 +682,7 @@ function addRoad(id: string): void {
   const type = feature.props.allowHalf === false ? 'FULL' : 'HALF'
   const slot = defaultSlot()
   if (!slot) {
-    ui.toast('当前周期已经没有可选的占道时间')
+    ui.toast('当前周期已经没有可选的占道时段')
     return
   }
   const segment = makeSegment(feature, type)
@@ -685,7 +746,7 @@ function addStop(featureId: string): void {
   const type = feature?.props.allowHalf === false ? 'FULL' : 'HALF'
   const slot = defaultSlot()
   if (!slot) {
-    ui.toast('当前周期已经没有可选的占道时间')
+    ui.toast('当前周期已经没有可选的占道时段')
     return
   }
   const stop = newRoadStop(hi - lo, stops.length, slot.startTime, slot.endTime, type)
@@ -744,14 +805,13 @@ function confirm(): void {
     ui.toast('请在地图上选择要占的道路')
     return
   }
-  // 管理端编辑历史单据：车辆时段早已过去，按「可选钟点」校验会永远不过
-  const issue = stopIssue(form.value, managerMode.value)
+  const issue = stopIssue(form.value)
   if (issue) {
     ui.toast(issue.message)
     return
   }
-  // 回新建页之前把车辆汇总写回单据：占道时间 = 最早开始 ~ 最晚结束，
-  // 占道类型/车辆设备同步刷新，返回后「占道时间」一行即为这份汇总
+  // 回新建页之前把车辆汇总写回单据：占道时段 = 最早开始 ~ 最晚结束，
+  // 占道类型/车辆设备同步刷新，返回后「占道时段」一行即为这份汇总
   setForm(withStopSummary(form.value))
   leaveToBack()
 }
@@ -802,6 +862,7 @@ function leaveToBack(): void {
           :layout-height="mapLayoutH"
           :pan-height="mapPanH"
           :tap-locked="mapFull"
+          :bottom-inset="sheetMapInset"
           :show-reset="false"
           @road-click="onRoadClick"
           @bubble-click="onMapAct"
@@ -809,7 +870,10 @@ function leaveToBack(): void {
           @marker-move="onMarkerMove"
           @marker-pick="focusStop"
         />
-        <div class="vehicle-legend map-legend device-legend">
+        <div
+          class="vehicle-legend map-legend device-legend"
+          :style="sheetMapInset ? { bottom: sheetMapInset + 8 + 'px' } : undefined"
+        >
           <span v-for="item in vehicleLegend" :key="item.name">
             <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
             {{ item.name }}
@@ -953,7 +1017,7 @@ function leaveToBack(): void {
 
           <button type="button" class="btn ghost block" @click="askAdd">增加占道位置</button>
 
-          <!-- 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时间，
+          <!-- 占道信息汇总：已选位置 + 每台车的类型/数量/全半幅/占道时段，
                与上方卡片同源（同一份 form.segments），返回新建页后也一致 -->
           <section class="block pick-summary">
             <h3>占道信息汇总</h3>

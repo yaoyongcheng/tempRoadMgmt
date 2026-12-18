@@ -329,4 +329,29 @@ export interface MapSnapshotVO {
   pictureBytes: number | null
 }
 
+/** 总图首屏批量接口（GET /api/map/overview-bundle）：三个字段分别与旧接口 data 同构 */
+export interface OverviewBundleVO {
+  overview: OverviewVO
+  site: SiteMapVO
+  meta: MetaVO
+}
+
+/** 批量查询中单张单据失败的原因（code / message 与单查接口一致） */
+export interface ApplicationBatchFailureVO {
+  id: number
+  code: string
+  message: string
+}
+
+/** 批量取单据详情（GET /api/applications/batch、/api/applications/day-details） */
+export interface ApplicationBatchVO {
+  items: ApplicationDetailVO[]
+  failed: ApplicationBatchFailureVO[]
+}
+
 export type MetaVO = MetaData
+
+/** 当前用户最近使用的申请原因（最新在前，最多 5 条） */
+export interface ReasonHistoryVO {
+  items: string[]
+}

@@ -9,7 +9,7 @@
 - Vue 3.5 `<script setup lang="ts">` + TypeScript（strict，`vue-tsc --noEmit` 零错误）
 - Pinia 3（setup store）+ vue-router 4（hash 模式，静态部署 / 主屏独立窗口刷新不 404）
 - Vite 7 + vite-plugin-pwa 2（Workbox 预缓存 + 手动注册 SW + 更新提示）
-- 零依赖脚本生成 PWA 图标与 iOS 启动图（手写 PNG 编码，不引入 canvas 库）
+- 图标与 iOS 启动图为「云构智策」品牌套件（与 `xycDigitalMap` 项目一致），由品牌母图 `scripts/assets/app-icon-1024.png` 经 `scripts/render-icons.py`（需 Pillow）重出；旧版蓝色道路图标脚本 `scripts/generate-icons.mjs` 已停用保护，默认不覆盖。
 
 ## 快速开始
 
@@ -21,7 +21,7 @@ npm run dev        # http://localhost:5178（已监听 0.0.0.0，手机可直接
 npm run build      # 先做类型检查，再产出 dist（含 sw.js / manifest.webmanifest）
 npm run preview    # 预览构建产物：http://<本机IP>:4178，PWA 只在构建产物下生效
 npm run typecheck  # 仅类型检查
-npm run icons      # 重新生成 public/*.png 与 public/startup/*.png
+npm run icons      # 已停用保护（图标为品牌套件，运行只提示不覆盖）
 ```
 
 ### 用 IP 访问（手机 / 同事电脑）
@@ -159,7 +159,7 @@ src/
 - `sw.js` 由 vite-plugin-pwa 生成（`injectRegister: null`，在 `utils/pwa.ts` 手动注册，`updateViaCache: 'none'`）：预缓存应用外壳（构建产物 47 条），图片走 CacheFirst；`navigateFallback` 指向 `index.html`，离线可直接打开。**接口请求不进缓存**，离线只保证外壳可打开。
 - 发现新版本时前台弹「有新版本」横条（`components/shell/UpdateBanner.vue`），后台标签页自动刷新；每小时与页面重新可见时主动 `reg.update()`。
 - `index.html` 内置 `#boot` 启动骨架 + 10 张 `apple-touch-startup-image`，iOS 从主屏启动不会白屏。
-- 图标与启动图由 `npm run icons` 生成（`scripts/generate-icons.mjs`），改配色时只需改脚本里的渐变值。
+- 图标与启动图为「云构智策」品牌套件：`public/` 下 7 张图标（favicon / 152 / 167 / 180 / 192 / 512 / maskable）与 `public/startup/` 10 张启动图均从母图 `scripts/assets/app-icon-1024.png` 生成；启动骨架 `#boot`、iOS 启动图与 manifest `background_color` 统一为品牌深蓝 `#0b1a2b`，启动全链路无浅色闪屏。重出图标运行 `python scripts/render-icons.py`（需 Pillow），旧道路图标脚本 `scripts/generate-icons.mjs` 已停用保护（仅 `--force-legacy` 才执行）。
 
 ## 移动端适配
 
