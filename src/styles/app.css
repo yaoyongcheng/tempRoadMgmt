@@ -2371,6 +2371,19 @@ input[type='range'] {
  * 待审批数量按设计稿写进 Tab 文案（待审批（N））。
  */
 
+/* 审批页四个状态胶囊整体水平居中；窄屏折行时每行内也居中 */
+.tab-filter-row.is-center {
+  justify-content: center;
+}
+
+.tab-filter-row.is-center > .status-pills {
+  justify-content: center;
+}
+
+.tab-filter-row.is-center > .status-pills > button {
+  white-space: nowrap;
+}
+
 /* ===================== 占道总图（对齐 1209 设计稿） ===================== */
 
 /*

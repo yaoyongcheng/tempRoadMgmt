@@ -321,7 +321,7 @@ const emptyText = computed(() => {
         <input v-model="keyword" placeholder="请输入关键字" />
       </label>
 
-      <div class="tab-filter-row">
+      <div class="tab-filter-row is-center">
         <div class="status-pills">
           <button
             v-for="item in tabs"
