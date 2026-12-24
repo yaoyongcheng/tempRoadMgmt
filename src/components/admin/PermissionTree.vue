@@ -9,7 +9,8 @@ import AppIcon from '@/components/ui/AppIcon.vue'
  * - 按「端 → 模块 → 页面 → 权限项」层级展示，支持逐节点展开 / 折叠与全部展开 / 折叠；
  * - 勾选状态由权限码聚合：全部选中为 checked，部分选中为 indeterminate，未选为空；
  * - 回显：`selected` 为当前已勾选的权限码；`locked` 为角色自带（账号授权场景不可取消）的权限码，
- *   锁定节点始终显示为已选且禁用；两者统一通过 toggleCodes 事件抛出权限码集合，
+ *   `required` 为移动端固定可见、角色配置必须保留的权限码（如劳务分包的占道总图只读权限）；
+ *   锁定 / 必选节点始终显示为已选且禁用；统一通过 toggleCodes 事件抛出权限码集合，
  *   由父组件按作用域（角色草稿 / 账号额外授权）合并，保持既有按权限码保存的兼容性。
  */
 const props = withDefaults(
@@ -17,9 +18,11 @@ const props = withDefaults(
     nodes: PermissionNodeVO[]
     selected: string[]
     locked?: string[]
+    /** 移动端固定可见、角色配置必须保留的权限码（不可取消） */
+    required?: string[]
     mode?: 'role' | 'grant'
   }>(),
-  { locked: () => [], mode: 'role' },
+  { locked: () => [], required: () => [], mode: 'role' },
 )
 
 const emit = defineEmits<{
@@ -36,6 +39,7 @@ interface TreeRow {
   checked: boolean
   indeterminate: boolean
   allLocked: boolean
+  allRequired: boolean
   stateText: string
   stateClass: 'on' | 'partial' | 'locked' | 'none'
 }
@@ -108,17 +112,24 @@ const allCodes = computed<string[]>(() => {
 })
 
 const lockedSet = computed(() => new Set(props.locked ?? []))
-/** 已选集合 = 当前勾选 + 角色自带（锁定），用于聚合上层节点状态 */
-const selectedSet = computed(() => new Set([...(props.selected ?? []), ...(props.locked ?? [])]))
+const requiredSet = computed(() => new Set(props.required ?? []))
+/** 已选集合 = 当前勾选 + 角色自带（锁定）+ 移动端必选，用于聚合上层节点状态 */
+const selectedSet = computed(() => new Set([
+  ...(props.selected ?? []),
+  ...(props.locked ?? []),
+  ...(props.required ?? []),
+]))
 
 const selectedCount = computed(() => allCodes.value.filter((code) => selectedSet.value.has(code)).length)
 const lockedCount = computed(() => allCodes.value.filter((code) => lockedSet.value.has(code)).length)
+const requiredCount = computed(() => allCodes.value.filter((code) => requiredSet.value.has(code)).length)
 
 const rows = computed<TreeRow[]>(() => {
   const result: TreeRow[] = []
   const expanded = expandedKeys.value
   const pickedSet = selectedSet.value
   const locked = lockedSet.value
+  const required = requiredSet.value
 
   const walk = (nodes: PermissionNodeVO[], depth: number): void => {
     for (const node of nodes) {
@@ -128,13 +139,17 @@ const rows = computed<TreeRow[]>(() => {
       const checked = total > 0 && picked === total
       const indeterminate = picked > 0 && picked < total
       const allLocked = total > 0 && codes.every((code) => locked.has(code))
+      const allRequired = total > 0 && codes.every((code) => required.has(code))
       const hasChildren = Boolean(node.children?.length)
       const isExpanded = hasChildren && expanded.has(node.key)
 
       let stateText = ''
       let stateClass: TreeRow['stateClass'] = 'none'
       if (node.nodeType === 'permission') {
-        if (node.permissionCode && locked.has(node.permissionCode)) {
+        if (node.permissionCode && required.has(node.permissionCode)) {
+          stateText = '移动端必选'
+          stateClass = 'locked'
+        } else if (node.permissionCode && locked.has(node.permissionCode)) {
           stateText = '角色已包含'
           stateClass = 'locked'
         } else if (checked) {
@@ -165,6 +180,7 @@ const rows = computed<TreeRow[]>(() => {
         checked,
         indeterminate,
         allLocked,
+        allRequired,
         stateText,
         stateClass,
       })
@@ -177,8 +193,12 @@ const rows = computed<TreeRow[]>(() => {
 
 function toggleRow(row: TreeRow): void {
   if (!row.codes.length) return
-  // 账号授权场景：角色已包含的权限锁定不可取消，仅切换其余权限码
-  const codes = props.mode === 'grant' ? row.codes.filter((code) => !lockedSet.value.has(code)) : row.codes
+  // 移动端必选权限固定不可取消；账号授权场景下角色已包含的权限同样锁定
+  const required = requiredSet.value
+  const locked = lockedSet.value
+  const codes = row.codes.filter(
+    (code) => !required.has(code) && (props.mode !== 'grant' || !locked.has(code)),
+  )
   if (!codes.length) return
   emit('toggleCodes', codes, !row.checked)
 }
@@ -195,6 +215,10 @@ function toggleRow(row: TreeRow): void {
           <span class="perm-tree-sep">·</span>
           <span>角色自带 <b class="is-locked">{{ lockedCount }}</b> 项</span>
         </template>
+        <template v-if="requiredCount > 0">
+          <span class="perm-tree-sep">·</span>
+          <span>移动端必选 <b class="is-locked">{{ requiredCount }}</b> 项</span>
+        </template>
       </div>
       <div class="perm-tree-tools">
         <button type="button" class="admin-btn sm" @click="expandAll">展开全部</button>
@@ -208,7 +232,7 @@ function toggleRow(row: TreeRow): void {
         v-for="row in rows"
         :key="row.node.key"
         class="perm-tree-row"
-        :class="[`is-${row.node.nodeType}`, `state-${row.stateClass}`, { locked: row.allLocked }]"
+        :class="[`is-${row.node.nodeType}`, `state-${row.stateClass}`, { locked: row.allLocked || row.allRequired }]"
         :style="{ '--perm-depth': row.depth }"
         role="treeitem"
         :aria-level="row.depth + 1"
@@ -231,8 +255,9 @@ function toggleRow(row: TreeRow): void {
           class="perm-tree-check"
           :checked="row.checked"
           :indeterminate.prop="row.indeterminate"
-          :disabled="row.allLocked"
+          :disabled="row.allLocked || row.allRequired"
           :aria-label="row.node.label"
+          :title="row.allRequired ? '移动端固定可见权限，角色配置需保留' : row.allLocked ? '角色自带权限不可取消' : undefined"
           @change="toggleRow(row)"
         />
 

@@ -38,7 +38,7 @@ const statusFilter = ref<'' | 'true' | 'false'>('')
 /* -------------------------------- 角色列表 -------------------------------- */
 
 const FALLBACK_ROLES: RoleVO[] = [
-  { code: 'LABOR', name: '劳务分包', description: '', baseRole: 'LABOR', baseRoleLabel: '劳务分包', builtin: true, enabled: true, sortNo: 1, permissions: [] },
+  { code: 'LABOR', name: '劳务分包', description: '提交占道申请，查看本人单据、实时地图与占道总图（只读）。', baseRole: 'LABOR', baseRoleLabel: '劳务分包', builtin: true, enabled: true, sortNo: 1, permissions: [] },
   { code: 'AREA_MANAGER', name: '片区经理', description: '', baseRole: 'AREA_MANAGER', baseRoleLabel: '片区经理', builtin: true, enabled: true, sortNo: 2, permissions: [] },
   { code: 'MANAGER', name: '场保部管理员', description: '', baseRole: 'MANAGER', baseRoleLabel: '场保部管理员', builtin: true, enabled: true, sortNo: 3, permissions: [] },
 ]

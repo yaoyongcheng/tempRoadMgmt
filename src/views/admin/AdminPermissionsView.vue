@@ -27,7 +27,7 @@ const ui = useUiStore()
 const tab = ref<'roles' | 'accounts'>('roles')
 
 const BASE_ROLE_OPTIONS = [
-  { value: 'LABOR', label: '劳务分包', hint: '提交占道申请，查看本人单据、实时地图与占道总图' },
+  { value: 'LABOR', label: '劳务分包', hint: '提交占道申请，查看本人单据、实时地图与占道总图（只读）' },
   { value: 'AREA_MANAGER', label: '片区经理', hint: '负责绑定片区道路内的第一级审批（待审批 → 预审批）' },
   { value: 'MANAGER', label: '场保部管理员', hint: '负责第二级终审，可使用管理台配置能力' },
 ]
@@ -66,6 +66,25 @@ const customRoleCount = computed(() => roles.value.filter((role) => !role.builti
 
 const currentRole = computed<RoleVO | null>(
   () => roles.value.find((role) => role.code === selectedRoleCode.value) ?? null,
+)
+
+/** 劳务分包口径：内置劳务分包角色，或以 LABOR 为基础角色的自定义角色 */
+function isLaborRole(role: Pick<RoleVO, 'code' | 'baseRole'> | null | undefined): boolean {
+  return Boolean(role && (role.code === 'LABOR' || role.baseRole === 'LABOR'))
+}
+
+/** 账号是否按劳务分包口径运行（与移动端生效角色一致） */
+function isLaborAccount(item: AccountAuthorizationVO): boolean {
+  return item.account.role === 'LABOR' || item.account.baseRole === 'LABOR'
+}
+
+/**
+ * 移动端固定可见、管理台角色配置必须保留的权限码：
+ * 劳务分包（含通用分包）在移动端可只读查看占道总图，对应 map.overview；
+ * 其他角色保持原有配置流程，不做额外强制。
+ */
+const requiredRoleCodes = computed<string[]>(() =>
+  isLaborRole(currentRole.value) ? ['map.overview'] : [],
 )
 
 /* ------------------------------ 新增 / 删除角色 ------------------------------ */
@@ -292,7 +311,13 @@ function selectRole(role: RoleVO): void {
 /** 目录树勾选（分组节点批量 / 权限项单个）：按权限码集合合并到当前角色草稿 */
 function onRoleToggle(codes: string[], checked: boolean): void {
   const next = new Set(currentDraft.value)
+  const required = new Set(requiredRoleCodes.value)
   for (const code of codes) {
+    // 移动端固定可见权限始终保留，取消勾选分组时也不会移除
+    if (required.has(code)) {
+      next.add(code)
+      continue
+    }
     if (checked) next.add(code)
     else next.delete(code)
   }
@@ -308,6 +333,13 @@ function resetRoleDraft(): void {
 async function saveRole(): Promise<void> {
   const role = currentRole.value
   if (!role || savingRole.value) return
+  // 保存前校验：移动端固定可见权限不可缺失，与后端保存校验同一口径
+  const missing = requiredRoleCodes.value.filter((code) => !currentDraft.value.includes(code))
+  if (missing.length) {
+    drafts[role.code] = sortCodesByCatalog([...currentDraft.value, ...requiredRoleCodes.value])
+    ui.toast(`劳务分包需保留占道总图只读权限：${missing.map(permissionName).join('、')}`)
+    return
+  }
   savingRole.value = true
   try {
     const updated = await updateRolePermissions(role.code, currentDraft.value)
@@ -484,6 +516,7 @@ onMounted(() => {
               <span>{{ (drafts[role.code] ?? role.permissions).length }} / {{ config?.permissions.length ?? 0 }} 项权限</span>
               <span class="admin-role-tags">
                 <span v-if="!role.builtin" class="admin-tag blue">自定义 · {{ role.baseRoleLabel }}</span>
+                <span v-if="isLaborRole(role)" class="admin-tag blue">占道总图只读</span>
                 <span v-if="selectedRoleCode === role.code && roleDirty" class="admin-dirty">未保存</span>
               </span>
             </div>
@@ -527,10 +560,14 @@ onMounted(() => {
             <PermissionTree
               :nodes="permissionTree"
               :selected="currentDraft"
+              :required="requiredRoleCodes"
               mode="role"
               @toggle-codes="onRoleToggle"
             />
 
+            <p v-if="requiredRoleCodes.length" class="admin-hint">
+              劳务分包（含通用分包）在移动端可只读查看占道总图：已固定包含「查看占道总图（map.overview）」权限，保存时不可取消。
+            </p>
             <p class="admin-hint">
               当前角色已选 {{ currentDraft.length }} 项权限。目录树按移动端 / 管理端页面层级组织；勾选分组节点可批量选择其下权限，部分选中时显示半选状态。内置角色不可删除；自定义角色可新增、删除并按需配置权限，登录入口与审批环节由所绑定的基础角色决定，调整后的权限同时用于账号授权页的生效权限计算。
             </p>
@@ -586,7 +623,15 @@ onMounted(() => {
                   {{ item.account.roleLabel }}
                 </span>
               </td>
-              <td class="admin-cell-num">{{ item.rolePermissions.length }} 项</td>
+              <td class="admin-cell-num">
+                <div>{{ item.rolePermissions.length }} 项</div>
+                <div
+                  v-if="isLaborAccount(item) && item.rolePermissions.includes('map.overview')"
+                  class="admin-cell-sub"
+                >
+                  含占道总图只读
+                </div>
+              </td>
               <td>
                 <div v-if="item.grantedPermissions.length" class="admin-tag-row">
                   <span
@@ -625,6 +670,9 @@ onMounted(() => {
           </span>
           <span class="admin-muted">{{ grantTarget.account.unit }} · {{ grantTarget.account.phone }}</span>
         </div>
+        <p v-if="isLaborAccount(grantTarget)" class="admin-hint">
+          劳务分包（含通用分包）在移动端可只读查看占道总图：角色自带权限已包含「查看占道总图（map.overview）」，已锁定不可取消。
+        </p>
 
         <div class="grant-summary">
           <span>角色自带 <b>{{ grantTarget.rolePermissions.length }}</b> 项</span>
@@ -693,7 +741,12 @@ onMounted(() => {
             </option>
           </select>
           <small v-if="roleErrors.baseRole" class="flow-field-error" role="alert">{{ roleErrors.baseRole }}</small>
-          <small v-else>{{ baseRoleHint }}。基础角色决定登录入口与审批层级，创建后不可修改。</small>
+          <small v-else>
+            {{ baseRoleHint }}。基础角色决定登录入口与审批层级，创建后不可修改。
+            <template v-if="roleForm.baseRole === 'LABOR'">
+              以劳务分包为基础角色时，默认保留移动端只读查看占道总图权限（map.overview）。
+            </template>
+          </small>
         </label>
         <label class="admin-field full" :class="{ 'has-error': roleErrors.description }">
           <span>角色说明</span>
