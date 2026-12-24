@@ -45,13 +45,18 @@ const preset = computed(() => meta.data.rejectPresets ?? REJECT_PRESETS)
 /** 当前账号要处理的那一级：片区经理审「待审批」，场保部审「预审批」 */
 const myStage = computed<AppStatus>(() => (auth.isAreaManager ? 'PENDING' : 'SITE_PENDING'))
 const nodeName = computed(() => (auth.isAreaManager ? '片区经理' : '场保部'))
-const canAct = computed(() => app.value?.actions?.canApprove ?? app.value?.status === myStage.value)
 /**
  * 从占道总图的气泡进来：返回固定回总图（页面现场由 overviewView 快照还原），
  * 其余入口（列表 / 冲突对比）仍回审批列表。
  */
 const fromMap = computed(() => route.query.from === 'map')
 const backPath = computed(() => (fromMap.value ? '/map' : '/manager'))
+const canAct = computed(() => {
+  // 总图进入时以详情接口返回的 actions 为准：加载完成前不显示审核条，
+  // 避免非绑定片区单据先按列表摘要兜底闪现审核按钮。
+  if (fromMap.value && !app.value?.actions) return false
+  return app.value?.actions?.canApprove ?? app.value?.status === myStage.value
+})
 const canEdit = computed(
   () =>
     app.value?.actions?.canEdit ??
@@ -64,7 +69,8 @@ const canEdit = computed(
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
-  const loaded = await occupy.loadDetail(id.value)
+  // 从占道总图气泡进入时不按片区拦截：任何片区经理都能查看单据详情
+  const loaded = await occupy.loadDetail(id.value, undefined, fromMap.value)
   loading.value = false
   if (!loaded) loadError.value = occupy.error || '没有这张单据'
 }

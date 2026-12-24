@@ -1,6 +1,6 @@
 import type { AppStatus, Application, MapFeature, OccupySegment, OccupyType, VehicleLine } from '@/types'
-import { DEVICE_COLORS } from '@/types'
 import { chainage, occupyText } from './format'
+import { resolveVehicleLegend } from './mapLegends'
 import { monthDayText, nextDateISO, parseDateTime, cycleStartOf, shiftOffset, compactBubbleRange, toMinutes } from './time'
 
 /**
@@ -197,7 +197,7 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
         window.startAt,
         window.endAt,
         window.text,
-        DEVICE_COLORS[line.type || ''] || '#6B7785',
+        resolveVehicleLegend(line.type || '').color,
         { type: line.type, count: Math.max(1, line.count || 1) },
         compactBubbleRange(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
       )
@@ -221,7 +221,7 @@ export function buildAppPoints(app: Application, features: MapFeature[], now = n
         window.startAt,
         window.endAt,
         window.text,
-        DEVICE_COLORS[line.type || ''] || '#6B7785',
+        resolveVehicleLegend(line.type || '').color,
         { type: line.type, count: Math.max(1, line.count || 1) },
         compactBubbleRange(line.startTime || app.startTime, line.endTime || app.endTime, cycleStart),
       )

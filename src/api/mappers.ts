@@ -123,6 +123,7 @@ export function mapDetail(vo: ApplicationDetailVO): Application {
     contact: vo.contact,
     phone: vo.phone,
     reason: vo.reason,
+    districtId: vo.districtId ?? null,
     purpose: vo.purpose as Purpose,
     date: vo.applyDate,
     applyEndDate: vo.applyEndDate || undefined,
@@ -256,8 +257,17 @@ export function mapOverviewApplication(vo: OverviewApplicationVO, road: Overview
   }
 }
 
-/** 表单 → 保存请求（草稿 / 提交 / 管理员编辑 / 现场补录共用） */
-export function toSaveRequest(form: FormValue, submit: boolean): Record<string, unknown> {
+/**
+ * 表单 → 保存请求（草稿 / 提交 / 管理员编辑 / 现场补录共用）。
+ *
+ * includeUnitShort=true 仅劳务移动端使用：动作页上用户可改的四字申请单位随单提交，
+ * 不传时后端按账号单位自动匹配 / 生成别名，管理端编辑不至于误覆盖单位别名。
+ */
+export function toSaveRequest(
+  form: FormValue,
+  submit: boolean,
+  includeUnitShort = false,
+): Record<string, unknown> {
   const segments = form.segments.map((seg) => ({
     featureId: seg.featureId,
     rangeMode: seg.rangeMode,
@@ -285,11 +295,13 @@ export function toSaveRequest(form: FormValue, submit: boolean): Record<string, 
   }))
   return {
     applicantUnit: form.applicantUnit.trim(),
+    ...(includeUnitShort ? { unitShort: (form.unitShort ?? '').trim() } : {}),
     contact: form.contact.trim(),
     phone: form.phone.trim(),
     // 劳务端选路模式下「作业内容」在表单里不展示（设计稿如此），后端要求必填，
     // 这里按用途给一个可读的默认值，避免用户被一个看不见的字段卡住。
     reason: form.reason.trim() || `${form.purpose || '临时占道'}作业`,
+    districtId: form.districtId ?? null,
     purpose: form.purpose || '其他',
     applyDate: form.date,
     applyEndDate: form.endDate || '',

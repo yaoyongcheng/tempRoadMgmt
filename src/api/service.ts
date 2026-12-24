@@ -2,16 +2,19 @@ import type { Role } from '@/types'
 import { request } from './http'
 import type {
   ApplicationBatchVO,
+  MapDistrictVO,
   ApplicationDetailVO,
   ApplicationSummaryVO,
   ConflictGroupVO,
   ConflictHitVO,
   LoginVO,
   LiveMapVO,
+  MapVersionVO,
   MetaVO,
   OverviewBundleVO,
   OverviewVO,
   PageResult,
+  ApplicationFieldHistoryVO,
   ReasonHistoryVO,
   SiteMapVO,
   UserVO,
@@ -50,6 +53,12 @@ export function fetchReasonHistory(): Promise<ReasonHistoryVO> {
 /** 把浏览器本地旧历史合并到服务端（仅首次升级迁移时调用） */
 export function syncReasonHistory(items: string[]): Promise<ReasonHistoryVO> {
   return request<ReasonHistoryVO>('/reason-history/sync', { method: 'POST', body: { items } })
+}
+
+// ---------------- 申请表单历史填写记录（按用户） ----------------
+/** 当前用户历史填写的申请单位 / 联系人 / 联系电话（仅作输入候选项提示） */
+export function fetchApplicationFieldHistory(): Promise<ApplicationFieldHistoryVO> {
+  return request<ApplicationFieldHistoryVO>('/applications/field-history')
 }
 
 // ---------------- 字典 / 地图 ----------------
@@ -108,6 +117,11 @@ export function fetchLiveMap(): Promise<LiveMapVO> {
   return request<LiveMapVO>('/map/live')
 }
 
+/** 当前地图快照版本：轻量轮询用，管理台同步地图后移动端据此自动重拉底图与道路要素。 */
+export function fetchMapVersion(): Promise<MapVersionVO> {
+  return request<MapVersionVO>('/map/version')
+}
+
 // ---------------- 占道申请 ----------------
 /**
  * 列表归属范围：
@@ -158,10 +172,16 @@ export function listApplications(params: ListParams = {}): Promise<PageResult<Ap
   })
 }
 
-/** scope=MINE：强制只允许打开自己的单据（劳务端页面用），管理员也不会例外 */
-export function getApplication(id: string, scope?: ListScope): Promise<ApplicationDetailVO> {
+/**
+ * scope=MINE：强制只允许打开自己的单据（劳务端页面用），管理员也不会例外。
+ * fromMap=true：从占道总图气泡进入详情，不按片区拦截（任何片区经理都能查看单据详情）。
+ */
+export function getApplication(id: string, scope?: ListScope, fromMap = false): Promise<ApplicationDetailVO> {
+  const query: Record<string, string> = {}
+  if (scope) query.scope = scope
+  if (fromMap) query.from = 'map'
   return request<ApplicationDetailVO>(`/applications/${encodeURIComponent(id)}`, {
-    query: scope ? { scope } : undefined,
+    query: Object.keys(query).length ? query : undefined,
   })
 }
 
@@ -282,3 +302,8 @@ export function resolveConflicts(applicationIds: string[]): Promise<number> {
 }
 
 // ---------------- 地图 ----------------
+
+/** 移动端「占道区域」选项：片区名称 / 颜色 / 区域道路范围（交界道路可归属多个区域） */
+export function fetchMapDistricts(): Promise<MapDistrictVO[]> {
+  return request<MapDistrictVO[]>('/map/districts')
+}

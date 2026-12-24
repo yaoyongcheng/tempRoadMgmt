@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import type { FormValue, SafetyMeasure, VehicleType } from '@/types'
 import { useAuthStore } from '@/stores/auth'
+import { useFieldHistoryStore } from '@/stores/fieldHistory'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
 import { useReasonHistoryStore } from '@/stores/reasonHistory'
@@ -17,17 +18,18 @@ import {
   toMinutes,
   windowSpanText,
 } from '@/utils/time'
-import { stopSpan } from '@/utils/form'
+import { UNIT_SHORT_MAX, limitUnitShort, stopSpan } from '@/utils/form'
 import { roadNames } from '@/utils/format'
 import { reasonHistoryStorageKey } from '@/utils/reasonHistory'
 import CountStepper from './CountStepper.vue'
+import FieldSuggestInput from './FieldSuggestInput.vue'
 import FormDot from './FormDot.vue'
 
 /**
  * 占道申请表单（新建 / 修改 / 管理员编辑 / 总图补录共用）
  *
- * withMap=true（劳务端新建 / 一键新建 / 继续填写）：按设计稿只保留 8 行——申请单位、联系人、
- * 联系电话（来自账号，只读锁定）、申请时段（选周期：某日 18:00 → 次日 18:00）、
+ * withMap=true（劳务端新建 / 一键新建 / 继续填写）：按设计稿只保留 8 行——申请单位（可改，
+ * 限 4 个字）、联系人、联系电话（均可改，带历史填写模糊匹配提示）、申请时段（选周期：某日 18:00 → 次日 18:00）、
  * 占道时段（只读，取选段页所有车辆的最早开始 ~ 最晚结束）、占道位置（转地图选段）、
  * 申请原因、安全措施。占道类型随选段带出，车辆在选段页录入，都不再占表单行。
  *
@@ -52,6 +54,14 @@ const map = useMapStore()
 const meta = useMetaStore()
 const ui = useUiStore()
 const reasonStore = useReasonHistoryStore()
+const fieldHistory = useFieldHistoryStore()
+
+/* --------------------- 申请单位 / 联系人 / 联系电话历史提示 --------------------- */
+
+const unitSuggestions = computed(() => fieldHistory.unitShorts)
+const applicantUnitSuggestions = computed(() => fieldHistory.applicantUnits)
+const contactSuggestions = computed(() => fieldHistory.contacts)
+const phoneSuggestions = computed(() => fieldHistory.phones)
 
 /* ------------------------------ 申请原因历史 ------------------------------ */
 
@@ -66,6 +76,10 @@ function onStorage(event: StorageEvent): void {
 onMounted(() => {
   // 每次进入页面都向服务端拉取最新历史，换浏览器 / 设备也能看到
   void reasonStore.load()
+  // 申请单位 / 联系人 / 联系电话历史填写记录（模糊匹配候选项，仅作辅助提示）
+  void fieldHistory.load()
+  // 占道区域选项（A/B/C/D 片区及其道路范围）；管理台调整后重新进入即可拿到最新划分
+  void map.loadDistricts()
   window.addEventListener('storage', onStorage)
 })
 
@@ -211,6 +225,37 @@ function pickCycle(date: string): void {
 /** 有申请时段才允许去选占道位置（设计稿：请先选择申请时段） */
 const hasShift = computed(() => Boolean(props.value.date))
 
+/** 已选择占道区域才允许去选占道位置（选后只允许选择该区域范围内的道路） */
+const hasDistrict = computed(() =>
+  Boolean(props.value.districtId && map.districts.some((item) => item.id === props.value.districtId)),
+)
+
+const selectedDistrict = computed(
+  () => map.districts.find((item) => item.id === props.value.districtId) ?? null,
+)
+
+/**
+ * 选择 / 切换占道区域：
+ * 已选占道位置若不在新区域内会被移除（提示用户），随后进入地图只允许选择新区域内的道路；
+ * 位于两个区域交界处的道路同时出现在两个区域的道路集合里，两个区域下都可选。
+ */
+function pickDistrict(id: number): void {
+  if (id === props.value.districtId) return
+  const district = map.districts.find((item) => item.id === id)
+  if (!district) return
+  const allowed = new Set(district.roadIds)
+  const kept = props.value.segments.filter((seg) => allowed.has(seg.featureId))
+  const removed = props.value.segments.length - kept.length
+  set({
+    districtId: id,
+    segments: kept,
+    ...(removed > 0 && kept.length === 0 ? { defaultOccupy: '' as const } : {}),
+  })
+  if (removed > 0) {
+    ui.toast(`已切换到「${district.name}」，${removed} 条不在该区域内的占道位置已移除`)
+  }
+}
+
 /**
  * 占道时段 = 选段页里所有车辆的最早开始 ~ 最晚结束（只读，不手动填）。
  * 还没放车辆时留空，只给一句说明。
@@ -223,8 +268,16 @@ const occupyLine = computed(() => {
 })
 
 function openPick(): void {
-  if (!hasShift.value && props.withMap) {
+  if (!props.withMap) {
+    emit('pick')
+    return
+  }
+  if (!hasShift.value) {
     ui.toast('请先选择申请时段')
+    return
+  }
+  if (!hasDistrict.value) {
+    ui.toast('请先选择占道区域')
     return
   }
   emit('pick')
@@ -232,6 +285,16 @@ function openPick(): void {
 
 function set(patch: Partial<FormValue>): void {
   emit('update:value', { ...props.value, ...patch })
+}
+
+/** 申请单位最多 4 个字：输入或选中历史候选项后统一截断（粘贴 / 输入法一次带出多个字也兜底） */
+function onUnitChange(value: string): void {
+  set({ unitShort: limitUnitShort(value) })
+}
+
+/** 联系电话：只允许数字、+、-（与后端 phonePattern 同口径），其余字符直接忽略 */
+function onPhoneChange(value: string): void {
+  set({ phone: value.replace(/[^0-9+\-]/g, '').slice(0, 20) })
 }
 
 function pickOccupy(type: 'FULL' | 'HALF'): void {
@@ -246,6 +309,14 @@ function onVehicleType(index: number, value: string): void {
   const vehicles = props.value.vehicles.slice()
   vehicles[index] = { ...vehicles[index], type: value as VehicleType | '' }
   set({ vehicles })
+}
+
+/** 车辆类型下拉：以字典最新列表为准；当前值若不在列表里（历史单据旧类型）也保留，避免显示空白 */
+function vehicleTypeOptions(current?: string): string[] {
+  const list = meta.data.vehicleTypes
+  const value = String(current ?? '').trim()
+  if (!value || list.includes(value)) return list
+  return [...list, value]
 }
 
 function setVehicleCount(index: number, count: number): void {
@@ -282,17 +353,46 @@ function toggleSafety(name: string): void {
 <template>
   <!-- 劳务端：与设计稿一致的紧凑表单 -->
   <div v-if="withMap" class="form-sheet">
-    <div class="form-row" data-field="unit">
-      <span>申请单位</span>
-      <b class="field-lock">{{ value.applicantUnit || '—' }}</b>
+    <div class="form-row unit-row" data-field="unit">
+      <span><i>*</i>申请单位</span>
+      <FieldSuggestInput
+        :model-value="value.unitShort"
+        :suggestions="unitSuggestions"
+        placeholder="请输入（最多4个字）"
+        :maxlength="UNIT_SHORT_MAX"
+        aria-label="申请单位（最多4个字）"
+        enterkeyhint="next"
+        empty-hint="无匹配历史记录，可继续手动填写"
+        @update:model-value="onUnitChange"
+      />
     </div>
     <div class="form-row" data-field="contact">
-      <span>联系人</span>
-      <b class="field-lock">{{ value.contact || '—' }}</b>
+      <span><i>*</i>联系人</span>
+      <FieldSuggestInput
+        :model-value="value.contact"
+        :suggestions="contactSuggestions"
+        placeholder="请输入联系人"
+        :maxlength="64"
+        aria-label="联系人"
+        enterkeyhint="next"
+        empty-hint="无匹配历史记录，可继续手动填写"
+        @update:model-value="set({ contact: $event })"
+      />
     </div>
     <div class="form-row" data-field="phone">
-      <span>联系电话</span>
-      <b class="field-lock">{{ value.phone || '—' }}</b>
+      <span><i>*</i>联系电话</span>
+      <FieldSuggestInput
+        :model-value="value.phone"
+        :suggestions="phoneSuggestions"
+        type="tel"
+        inputmode="tel"
+        placeholder="请输入联系电话"
+        :maxlength="20"
+        aria-label="联系电话"
+        enterkeyhint="done"
+        empty-hint="无匹配历史记录，可继续手动填写"
+        @update:model-value="onPhoneChange"
+      />
     </div>
 
     <!-- 申请时段：并排两个周期 tab（某日 18:00 → 次日 18:00），点击切换；
@@ -315,6 +415,30 @@ function toggleSafety(name: string): void {
       </div>
     </div>
 
+    <!-- 占道区域：A/B/C/D 四个片区（划片区管理维护）；选后占道位置仅可选该区域道路 -->
+    <div class="form-row district-row" data-field="district">
+      <span><i>*</i>占道区域</span>
+      <div class="district-options" role="radiogroup" aria-label="占道区域">
+        <button
+          v-for="district in map.districts"
+          :key="district.id"
+          type="button"
+          role="radio"
+          :aria-checked="value.districtId === district.id"
+          :aria-label="`占道区域：${district.name}`"
+          :class="['district-option', { on: value.districtId === district.id }]"
+          :style="{ '--district-color': district.color }"
+          @click="pickDistrict(district.id)"
+        >
+          <i aria-hidden="true"></i>
+          {{ district.name }}
+        </button>
+        <span v-if="!map.districts.length" class="district-empty">
+          {{ map.districtsLoading ? '正在加载占道区域…' : '暂无片区配置' }}
+        </span>
+      </div>
+    </div>
+
     <!-- 占道时段：只读，取选段页里所有车辆的最早开始 ~ 最晚结束，不手动填 -->
     <div class="form-row" data-field="occupy-time">
       <span>占道时段</span>
@@ -323,21 +447,23 @@ function toggleSafety(name: string): void {
       </b>
     </div>
 
-    <!-- 占道位置：必须先有申请时段，否则整行置灰并提示先选周期 -->
+    <!-- 占道位置：必须先有申请时段与占道区域，否则整行置灰并提示对应前置项 -->
     <button
       type="button"
-      :class="hasShift ? 'form-row' : 'form-row is-wait'"
+      :class="hasShift && hasDistrict ? 'form-row' : 'form-row is-wait'"
       data-field="segment"
       @click="openPick"
     >
       <span><i>*</i>占道位置</span>
-      <b :class="value.segments.length ? 'form-pick on' : 'form-pick'">
+      <b :class="hasShift && hasDistrict && value.segments.length ? 'form-pick on' : 'form-pick'">
         {{
-          hasShift
-            ? value.segments.length
-              ? roadNames(value.segments, map.features)
-              : '请选择'
-            : '请先选择申请时段'
+          !hasShift
+            ? '请先选择申请时段'
+            : !hasDistrict
+              ? '请先选择占道区域'
+              : value.segments.length
+                ? roadNames(value.segments, map.features)
+                : `请选择（${selectedDistrict?.name ?? ''}）`
         }}
         <em>›</em>
       </b>
@@ -410,36 +536,46 @@ function toggleSafety(name: string): void {
   <div v-else class="form-sheet">
     <h3>申请信息</h3>
 
-    <label class="form-row" data-field="unit">
+    <div class="form-row" data-field="unit">
       <span><i>*</i>申请单位</span>
-      <input
-        :value="value.applicantUnit"
+      <FieldSuggestInput
+        :model-value="value.applicantUnit"
+        :suggestions="applicantUnitSuggestions"
         placeholder="请输入"
+        :maxlength="128"
+        aria-label="申请单位"
         enterkeyhint="next"
-        @input="set({ applicantUnit: ($event.target as HTMLInputElement).value })"
+        @update:model-value="set({ applicantUnit: $event })"
       />
-    </label>
+    </div>
 
-    <label class="form-row" data-field="contact">
+    <div class="form-row" data-field="contact">
       <span><i>*</i>联系人</span>
-      <input
-        :value="value.contact"
+      <FieldSuggestInput
+        :model-value="value.contact"
+        :suggestions="contactSuggestions"
         placeholder="请输入"
+        :maxlength="64"
+        aria-label="联系人"
         enterkeyhint="next"
-        @input="set({ contact: ($event.target as HTMLInputElement).value })"
+        @update:model-value="set({ contact: $event })"
       />
-    </label>
+    </div>
 
-    <label class="form-row" data-field="phone">
+    <div class="form-row" data-field="phone">
       <span><i>*</i>联系电话</span>
-      <input
-        :value="value.phone"
+      <FieldSuggestInput
+        :model-value="value.phone"
+        :suggestions="phoneSuggestions"
+        type="tel"
         inputmode="tel"
         placeholder="请输入"
+        :maxlength="20"
+        aria-label="联系电话"
         enterkeyhint="done"
-        @input="set({ phone: ($event.target as HTMLInputElement).value })"
+        @update:model-value="onPhoneChange"
       />
-    </label>
+    </div>
 
     <div class="form-row" data-field="occupy">
       <span><i>*</i>占道类型</span>
@@ -526,7 +662,7 @@ function toggleSafety(name: string): void {
       <div v-for="(line, index) in value.vehicles" :key="index" class="vehicle-row">
         <select :value="line.type" @change="onVehicleType(index, ($event.target as HTMLSelectElement).value)">
           <option value="">类型</option>
-          <option v-for="item in meta.data.vehicleTypes" :key="item">{{ item }}</option>
+          <option v-for="item in vehicleTypeOptions(line.type)" :key="item">{{ item }}</option>
         </select>
         <CountStepper
           :model-value="line.count"

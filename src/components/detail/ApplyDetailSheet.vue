@@ -8,7 +8,8 @@ import { roadLengthM, statusSentence, unitAlias, unitFullName } from '@/utils/fo
 import { approvalTimeline } from '@/utils/approval'
 import { buildAppPoints, type AppPoint } from '@/utils/points'
 import { pointBubbles, roadMapColors } from '@/utils/occupyView'
-import { LIVE_DEVICE_LEGEND, liveDeviceOf } from '@/utils/liveRoads'
+import { liveDeviceOf } from '@/utils/liveRoads'
+import { vehicleLegends } from '@/utils/mapLegends'
 import { applyPeriodText, formatIsoCn, occupySpanText } from '@/utils/time'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
@@ -44,12 +45,30 @@ const props = withDefaults(
      * 要看是谁报的，默认展示。默认 true，不传即与改动前一致。
      */
     showUnit?: boolean
+    /**
+     * 地图气泡首段是否展示申请单位（四字别名）。
+     *
+     * 劳务端申请内容里不重复展示归属自己的单位，但地图气泡仍需要标出申请单位；
+     * 不传时跟随 `showUnit`：管理端默认展示、劳务端由页面显式开启。
+     */
+    bubbleUnit?: boolean
   }>(),
-  { showUnit: true },
+  { showUnit: true, bubbleUnit: false },
 )
 
 const auth = useAuthStore()
 const map = useMapStore()
+
+/** 占道区域（A/B/C/D 片区）：详情 / 审批详情在「申请原因」下方展示；旧单据没有区域时显示占位 */
+const district = computed(() => {
+  const id = props.app.districtId
+  if (id == null) return null
+  return map.districts.find((item) => item.id === id) ?? null
+})
+const districtText = computed(() => {
+  if (props.app.districtId == null) return '—'
+  return district.value?.name ?? `片区 #${props.app.districtId}`
+})
 
 /* --------------------------- 地图 / 信息抽屉 --------------------------- */
 
@@ -88,9 +107,11 @@ const mapH = computed(() => {
   const fit = workW.value > 0 ? Math.round(workW.value * mapAspect.value) : 0
   return fit > 0 ? Math.min(avail, fit) : avail
 })
+/** 图例：读取 /api/meta 启用中的车辆图例（与实时地图 / 总图一致） */
+const deviceLegends = computed(() => vehicleLegends())
 /** 有占道点位时才出图例；地图太矮时收起图例，避免压住气泡 */
 const hasPoints = computed(() => points.value.length > 0)
-const showLegend = computed(() => hasPoints.value && mapH.value >= 240)
+const showLegend = computed(() => hasPoints.value && mapH.value >= 240 && deviceLegends.value.length > 0)
 
 /** 地图组件实例：用于「复位」按钮恢复初始视图 */
 const mapRef = ref<InstanceType<typeof SiteMapView> | null>(null)
@@ -154,8 +175,10 @@ const appMarkers = computed(() =>
   }),
 )
 
-/** 气泡里要不要带申请单位（四字别名）：劳务端不带，管理端带 */
-const unitText = computed(() => (props.showUnit === false ? '' : unitAlias(props.app)))
+/** 气泡里要不要带申请单位（四字别名）：管理端默认带，劳务详情页显式开启；申请内容行仍按 showUnit 控制 */
+const unitText = computed(() =>
+  props.bubbleUnit || props.showUnit !== false ? unitAlias(props.app) : '',
+)
 
 /** 地图气泡：申请单位在最前，后面仍是「汽车吊 · 1 辆 · 半幅」，第二行是起止时间 */
 const appBubbles = computed(() => pointBubbles(points.value, unitText.value))
@@ -182,7 +205,8 @@ watch(
 <template>
   <div ref="workEl" :class="mapFull ? 'sheet-work is-full' : 'sheet-work'">
     <div class="map-stage" :style="!mapFull && mapH ? { height: mapH + 'px' } : undefined">
-      <button type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
+      <!-- 复位只在全屏（地图可缩放 / 平移）时提供；抽屉态地图只读，不放复位按钮 -->
+      <button v-if="mapFull" type="button" class="map-full map-top-btn" @click="resetMap">复位</button>
       <button type="button" class="map-full" :aria-pressed="mapFull" @click="toggleFull">
         {{ mapFull ? '退出全屏' : '全屏' }}
       </button>
@@ -197,9 +221,9 @@ watch(
         :tap-locked="mapFull"
         :show-reset="false"
       />
-      <!-- 车辆图例：与实时地图「全部占道」一致（六类车型 + 各自形状 / 颜色），纯说明不吃指针 -->
+      <!-- 车辆图例：读取管理台启用中的车辆图例（名称 / 形状 / 颜色），纯说明不吃指针 -->
       <div v-if="showLegend" class="vehicle-legend map-legend live-legend device-legend">
-        <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
+        <span v-for="item in deviceLegends" :key="item.id ?? item.vehicleType">
           <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
           {{ item.name }}
         </span>
@@ -207,9 +231,9 @@ watch(
     </div>
 
     <!-- 信息抽屉：与「选择占道位置」同一个抓手 / 档位 / 动画 -->
+    <!-- 详情页信息面板不提供拖拽档位，标题行不再显示顶部横条（仅保留标题） -->
     <div v-if="!mapFull" class="sheet-panel is-fixed">
       <div class="sheet-grab is-fixed">
-        <i aria-hidden="true" />
         <b>单据信息</b>
       </div>
 
@@ -244,6 +268,13 @@ watch(
           <div v-if="showUnit !== false" class="kv"><span>申请单位</span><b>{{ unitFullName(app) || '—' }}</b></div>
           <div class="kv"><span>联系人</span><b>{{ app.contact }} {{ app.phone }}</b></div>
           <div class="kv"><span>申请原因</span><b>{{ app.reason?.trim() || '—' }}</b></div>
+          <div class="kv">
+            <span>占道区域</span>
+            <b class="district-kv">
+              <i v-if="district" :style="{ background: district.color }" aria-hidden="true"></i>
+              {{ districtText }}
+            </b>
+          </div>
           <div class="kv">
             <span>申请时段</span>
             <b>{{ applyPeriodText({ date: app.date, endDate: app.applyEndDate, startTime: app.startTime }) }}</b>

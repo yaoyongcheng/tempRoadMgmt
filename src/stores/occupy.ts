@@ -24,6 +24,7 @@ import type { ApplicationDetailVO, WorkbenchSummaryVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
 import { queryKey } from '@/utils/listQuery'
 import { useAuthStore } from './auth'
+import { useFieldHistoryStore } from './fieldHistory'
 import { useReasonHistoryStore } from './reasonHistory'
 
 const DRAFT_KEY = 'hz-occupy-draft-v1'
@@ -62,6 +63,17 @@ function errorText(error: unknown, fallback: string): string {
 export const useOccupyStore = defineStore('occupy', () => {
   const auth = useAuthStore()
   const reasonHistory = useReasonHistoryStore()
+  const fieldHistory = useFieldHistoryStore()
+
+  /** 保存 / 提交成功后记录申请单位、联系人、联系电话，作为后续输入的历史候选项 */
+  function rememberFormFields(form: FormValue): void {
+    fieldHistory.remember({
+      unitShort: form.unitShort,
+      applicantUnit: form.applicantUnit,
+      contact: form.contact,
+      phone: form.phone,
+    })
+  }
 
   const summaries = ref<Application[]>([])
   const details = ref<Record<string, Application>>({})
@@ -312,9 +324,13 @@ export const useOccupyStore = defineStore('occupy', () => {
     }
   }
 
-  async function loadDetail(id: string, scope?: ListScope): Promise<Application | undefined> {
+  /**
+   * 加载单张详情。fromMap=true 表示从占道总图气泡进入：
+   * 不按片区拦截，任何片区经理都能查看单据详情。
+   */
+  async function loadDetail(id: string, scope?: ListScope, fromMap = false): Promise<Application | undefined> {
     try {
-      const vo = await getApplication(id, scope)
+      const vo = await getApplication(id, scope, fromMap)
       const mapped = mapDetail(vo)
       details.value = { ...details.value, [id]: mapped }
       return mapped
@@ -386,13 +402,14 @@ export const useOccupyStore = defineStore('occupy', () => {
   async function saveLaborDraft(form: FormValue, editingId?: string): Promise<Application> {
     saving.value = true
     try {
-      const payload = toSaveRequest(form, false)
+      const payload = toSaveRequest(form, false, true)
       const vo = editingId
         ? await updateApplication(editingId, payload)
         : await createApplication(payload)
       draft.value = null
       // 后端已落库，前端同步刷新内存与本地缓存（按当前用户，最多保留最近 5 条）
       reasonHistory.remember(form.reason)
+      rememberFormFields(form)
       const mapped = mapDetail(vo)
       await refreshAfterWrite(mapped)
       return mapped
@@ -405,13 +422,14 @@ export const useOccupyStore = defineStore('occupy', () => {
   async function submitLabor(form: FormValue, editingId?: string): Promise<Application> {
     saving.value = true
     try {
-      const payload = toSaveRequest(form, true)
+      const payload = toSaveRequest(form, true, true)
       const vo = editingId
         ? await updateApplication(editingId, payload)
         : await createApplication(payload)
       draft.value = null
       // 后端已落库，前端同步刷新内存与本地缓存（按当前用户，最多保留最近 5 条）
       reasonHistory.remember(form.reason)
+      rememberFormFields(form)
       const mapped = mapDetail(vo)
       await refreshAfterWrite(mapped)
       return mapped
@@ -441,6 +459,7 @@ export const useOccupyStore = defineStore('occupy', () => {
    */
   async function saveManagerEdit(id: string, form: FormValue): Promise<Application> {
     const vo = await managerEdit(id, toSaveRequest(form, false))
+    rememberFormFields(form)
     const app = mapDetail(vo)
     await refreshAfterWrite(app)
     return app
@@ -457,6 +476,7 @@ export const useOccupyStore = defineStore('occupy', () => {
   /** 总图上现场补录，后端直接置为已审批 */
   async function createManager(form: FormValue): Promise<Application> {
     const app = mapDetail(await managerCreate(toSaveRequest(form, true)))
+    rememberFormFields(form)
     await refreshAfterWrite(app)
     return app
   }

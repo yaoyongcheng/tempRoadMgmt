@@ -3,7 +3,8 @@ import { computed, ref } from 'vue'
 import type { MapFeature, MapGeneratorOutput, MapLabel } from '@/types'
 import { loadSiteMap, toMapOutput } from '@/api/map'
 import { ApiError } from '@/api/http'
-import type { SiteMapVO } from '@/api/vo'
+import { fetchMapDistricts } from '@/api/service'
+import type { MapDistrictVO, SiteMapVO } from '@/api/vo'
 
 const EMPTY: MapGeneratorOutput = {
   version: '',
@@ -43,6 +44,14 @@ export const useMapStore = defineStore('map', () => {
   const loaded = ref(false)
 
   let pending: Promise<void> | null = null
+
+  /* ------------------------- 占道区域（划片区） ------------------------- */
+  /** 移动端新建申请 / 选路段用的 A/B/C/D 片区及其道路范围 */
+  const districts = ref<MapDistrictVO[]>([])
+  const districtsLoading = ref(false)
+  const districtsError = ref('')
+  const districtsLoaded = ref(false)
+  let districtsPending: Promise<void> | null = null
 
   /* ------------------------- 地图视野与市政路名 ------------------------- */
 
@@ -282,8 +291,34 @@ export const useMapStore = defineStore('map', () => {
 
   const ready = computed(() => output.value.features.length > 0)
 
+  async function loadDistricts(force = false): Promise<void> {
+    if (districtsPending) {
+      if (!force) return districtsPending
+      await districtsPending
+    }
+    if (districtsLoaded.value && !force) return
+    districtsLoading.value = true
+    districtsError.value = ''
+    districtsPending = (async () => {
+      try {
+        districts.value = await fetchMapDistricts()
+        districtsLoaded.value = true
+      } catch (err) {
+        districtsError.value = err instanceof ApiError ? err.message : '占道区域加载失败'
+      } finally {
+        districtsLoading.value = false
+        districtsPending = null
+      }
+    })()
+    return districtsPending
+  }
+
   async function load(force = false): Promise<void> {
-    if (pending) return pending
+    if (pending) {
+      if (!force) return pending
+      // 强制刷新时先等上一轮结束，避免拿到旧数据后不再重拉
+      await pending
+    }
     if (loaded.value && !force) return
     loading.value = true
     error.value = ''
@@ -302,7 +337,7 @@ export const useMapStore = defineStore('map', () => {
   }
 
   function ensure(): Promise<void> {
-    return load(false)
+    return Promise.all([load(false), loadDistricts(false)]).then(() => undefined)
   }
 
   /**
@@ -340,5 +375,10 @@ export const useMapStore = defineStore('map', () => {
     applySite,
     feature,
     roadLength,
+    districts,
+    districtsLoading,
+    districtsError,
+    districtsLoaded,
+    loadDistricts,
   }
 })

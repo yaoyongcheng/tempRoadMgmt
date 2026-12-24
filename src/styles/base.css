@@ -783,6 +783,76 @@ font-weight:600;
 line-height:24px;
 text-align:right;
 overflow-wrap:anywhere}
+/* 申请单位 / 联系人 / 联系电话：移动端新建页可编辑输入，字号字重与原只读值一致 */
+.form-sheet .form-row[data-field="unit"] input,
+.form-sheet .form-row[data-field="contact"] input,
+.form-sheet .form-row[data-field="phone"] input{
+  max-width:196px;
+  font-family:inherit;
+  font-size:17px;
+  font-weight:600}
+.form-sheet .form-row[data-field="unit"] input::placeholder,
+.form-sheet .form-row[data-field="contact"] input::placeholder,
+.form-sheet .form-row[data-field="phone"] input::placeholder{
+  font-size:14px;
+  font-weight:500}
+/* 历史填写候选：输入框 + 浮层下拉（模糊匹配历史记录，仅辅助提示） */
+.form-sheet .field-suggest{
+  position:relative;
+  flex:1;
+  max-width:196px;
+  margin-left:auto;
+  display:flex}
+.form-sheet .field-suggest>input{
+  width:100%;
+  max-width:none;
+  margin-left:0}
+.field-suggest-list{
+  position:absolute;
+  z-index:40;
+  top:calc(100% + 4px);
+  left:0;
+  right:0;
+  max-height:220px;
+  overflow-y:auto;
+  margin:0;
+  padding:4px;
+  list-style:none;
+  border:1px solid #e2e8f0;
+  border-radius:10px;
+  background:#fff;
+  box-shadow:0 10px 24px rgba(15,23,42,.16);
+  -webkit-overflow-scrolling:touch}
+.field-suggest-list li{
+  margin:0;
+  padding:0}
+.field-suggest-list button{
+  display:block;
+  width:100%;
+  padding:8px 10px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:#1e2a44;
+  font-family:inherit;
+  font-size:15px;
+  font-weight:500;
+  line-height:1.45;
+  text-align:left;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis}
+.field-suggest-list button.on,
+.field-suggest-list button:hover{
+  background:#eef4ff}
+.field-suggest-list button .hit{
+  color:#1d4ed8;
+  font-weight:700}
+.field-suggest-empty{
+  padding:8px 10px;
+  color:#8b95a8;
+  font-size:13px;
+  line-height:1.45}
 /* 占道时段是两行取值：上一行时段窗口，下一行时长 */
 .form-pick.shift-pick{
 max-width:74%;
@@ -1105,6 +1175,11 @@ width:16px;
 height:16px}
 .legend i{
 border-radius:2px}
+.legend .device-shape{
+width:14px;
+height:14px;
+flex:none;
+display:block}
 .map-reset{
 position:absolute;
 z-index:3;

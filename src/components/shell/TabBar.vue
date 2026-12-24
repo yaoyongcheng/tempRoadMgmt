@@ -28,9 +28,12 @@ const items = computed<TabItem[]>(() => {
       { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
     ]
   }
+  // 劳务分包（含通用分包）：申请列表 / 实时地图 / 占道总图（只读） / 我的。
+  // 总图入口与审批角色一致，但页内无可写操作（按 auth.isManager 收口）。
   return [
     { to: '/labor', id: 'home', label: '占道申请', icon: 'doc' },
     { to: '/labor/live', id: 'live', label: '实时地图', icon: 'location' },
+    { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
     { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
   ]
 })

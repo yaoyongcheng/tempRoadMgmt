@@ -4,6 +4,8 @@ import { createPinia } from 'pinia'
 // 顺序不能反：base.css 是设计稿基线，app.css 在其上做移动端修正与项目新增
 import '@/styles/base.css'
 import '@/styles/app.css'
+// 管理员桌面管理台样式（仅 .admin-* 与 .app.is-admin，不影响移动端页面）
+import '@/styles/admin.css'
 
 import App from './App.vue'
 import { router } from './router'
@@ -30,7 +32,10 @@ app.use(router)
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia)
   auth.logoutLocal()
-  if (router.currentRoute.value.path !== '/') router.replace('/')
+  const current = router.currentRoute.value
+  // 管理台有独立登录页：在管理台内失效时回 /admin/login，业务页面仍回移动端登录页
+  const target = current.path.startsWith('/admin') ? '/admin/login' : '/'
+  if (current.path !== target) router.replace(target)
 })
 
 app.mount('#app')

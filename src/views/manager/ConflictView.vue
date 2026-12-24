@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ROAD_HEX } from '@/types'
 import type { ConflictGroup } from '@/utils/conflict'
 import { useMapStore } from '@/stores/map'
 import { useOccupyStore } from '@/stores/occupy'
@@ -9,6 +8,7 @@ import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { mapConflictGroup } from '@/api/mappers'
 import { fetchConflictGroup } from '@/api/service'
+import { resolveRoadColor } from '@/utils/mapLegends'
 import { formatCnDate } from '@/utils/time'
 import { unitAlias } from '@/utils/format'
 import AppShell from '@/components/shell/AppShell.vue'
@@ -46,7 +46,7 @@ const slices = computed(() => {
       featureId: featureId.value,
       startM: 0,
       endM: total,
-      color: ROAD_HEX.conflict,
+      color: resolveRoadColor('conflict'),
       dash: '6 4',
     },
   ]

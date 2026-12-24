@@ -9,6 +9,22 @@
  */
 
 const TOKEN_KEY = 'hz-occupy-token-v1'
+const ADMIN_TOKEN_KEY = 'hz-occupy-admin-token-v1'
+
+/**
+ * 会话作用域：
+ * - biz：移动端业务账号（内部审批 / 劳务分包）
+ * - admin：管理台超级管理员
+ * 两者在同一个源下各存一套令牌，互不覆盖：
+ * 电脑上登录管理台后，同一个浏览器再打开移动端仍是业务会话（或未登录的登录页），不会被踢回管理台。
+ */
+export type SessionScope = 'biz' | 'admin'
+
+let scope: SessionScope = 'biz'
+
+function tokenKey(s: SessionScope): string {
+  return s === 'admin' ? ADMIN_TOKEN_KEY : TOKEN_KEY
+}
 
 interface StoredTokens {
   accessToken: string
@@ -41,9 +57,9 @@ const RAW_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim()
 /** 同源代理路径；末尾不留斜杠 */
 export const API_BASE = (RAW_BASE && RAW_BASE.length ? RAW_BASE : '/api').replace(/\/+$/, '')
 
-function readTokens(): StoredTokens | null {
+function readTokens(s: SessionScope): StoredTokens | null {
   try {
-    const raw = localStorage.getItem(TOKEN_KEY)
+    const raw = localStorage.getItem(tokenKey(s))
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<StoredTokens>
     if (!parsed.accessToken || !parsed.refreshToken) return null
@@ -57,7 +73,22 @@ function readTokens(): StoredTokens | null {
   }
 }
 
-let tokens: StoredTokens | null = readTokens()
+let tokens: StoredTokens | null = readTokens(scope)
+
+/** 当前会话作用域 */
+export function currentScope(): SessionScope {
+  return scope
+}
+
+/**
+ * 切换会话作用域（由路由守卫在进入管理台 / 移动端页面前调用）。
+ * 切换后内存中的令牌换成该作用域自己保存的那一套，后续请求、刷新、退出都只影响当前作用域。
+ */
+export function setSessionScope(next: SessionScope): void {
+  if (next === scope) return
+  scope = next
+  tokens = readTokens(scope)
+}
 
 export function hasToken(): boolean {
   return Boolean(tokens?.accessToken)
@@ -78,7 +109,7 @@ export function setTokens(input: { accessToken: string; refreshToken: string; ex
     expiresAt: Date.now() + Math.max(30, input.expiresIn) * 1000 - 30_000,
   }
   try {
-    localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens))
+    localStorage.setItem(tokenKey(scope), JSON.stringify(tokens))
   } catch {
     /* 隐私模式下写不进去也不影响本次会话 */
   }
@@ -87,7 +118,7 @@ export function setTokens(input: { accessToken: string; refreshToken: string; ex
 export function clearTokens(): void {
   tokens = null
   try {
-    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(tokenKey(scope))
   } catch {
     /* ignore */
   }

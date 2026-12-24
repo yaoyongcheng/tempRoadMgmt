@@ -13,7 +13,14 @@ export function blankProfile(role: Role): UserProfile {
     name: '',
     unit: '',
     phone: '',
-    title: role === 'MANAGER' ? '项目管理人员' : role === 'AREA_MANAGER' ? '片区经理' : '劳务分包人员',
+    title:
+      role === 'SUPER_ADMIN'
+        ? '超级管理员'
+        : role === 'MANAGER'
+          ? '项目管理人员'
+          : role === 'AREA_MANAGER'
+            ? '片区经理'
+            : '劳务分包人员',
     role,
   }
 }
@@ -23,5 +30,6 @@ export function blankProfiles(): Record<Role, UserProfile> {
     LABOR: blankProfile('LABOR'),
     AREA_MANAGER: blankProfile('AREA_MANAGER'),
     MANAGER: blankProfile('MANAGER'),
+    SUPER_ADMIN: blankProfile('SUPER_ADMIN'),
   }
 }

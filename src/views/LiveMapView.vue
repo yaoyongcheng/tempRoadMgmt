@@ -3,9 +3,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError } from '@/api/http'
 import { fetchLiveMap } from '@/api/service'
 import type { LiveMapVO } from '@/api/vo'
-import { liveViewOf, LIVE_DEVICE_LEGEND, EMPTY_LIVE_VIEW } from '@/utils/liveRoads'
+import { liveViewOf, EMPTY_LIVE_VIEW } from '@/utils/liveRoads'
+import { roadLegends, vehicleLegends } from '@/utils/mapLegends'
+import { onMapUpdated } from '@/utils/mapSync'
+import { useMapStore } from '@/stores/map'
+import { useMetaStore } from '@/stores/meta'
 import { formatHm } from '@/utils/time'
-import { ROAD_HEX } from '@/types'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
@@ -32,6 +35,10 @@ import DeviceShapeGlyph from '@/components/map/DeviceShapeGlyph.vue'
  * 为什么不复用「占道总图」：总图是「某天某时段」的汇总，且列表接口对劳务账号
  * 只回自己的单据；实时地图要的是「现在、全部人」的占道情况，口径不同。
  */
+
+const map = useMapStore()
+const meta = useMetaStore()
+let stopMapUpdated: (() => void) | null = null
 
 const data = ref<LiveMapVO | null>(null)
 const loading = ref(false)
@@ -73,6 +80,9 @@ let minuteTimer = 0
 let requestSeq = 0
 
 const view = computed(() => (data.value ? liveViewOf(data.value, now.value) : EMPTY_LIVE_VIEW))
+/** 图例栏：读取 /api/meta 启用中的车辆图例与道路图例 */
+const deviceLegends = computed(() => vehicleLegends())
+const roadLegendItems = computed(() => roadLegends(false))
 
 /** 顶部时刻：12-15 09:17（短横线日期，省宽度给后面的占道统计） */
 const nowText = computed(() => {
@@ -102,6 +112,11 @@ async function load(silent = false): Promise<void> {
   try {
     const result = await fetchLiveMap()
     if (seq !== requestSeq) return
+    // 管理台「立即更新地图」后快照时间会变：底图 / 道路要素与图例一起重拉，无需整页刷新
+    if (result.mapUpdatedAt && result.mapUpdatedAt !== (map.output.updatedAt || '')) {
+      await Promise.all([map.load(true), meta.load(true)])
+      if (seq !== requestSeq) return
+    }
     data.value = result
     // 后端把「现在」一起回传，页面上的时间、高亮与倒计时基准始终是同一个瞬间
     const serverNow = result.now ? new Date(result.now) : null
@@ -150,12 +165,15 @@ onMounted(() => {
   timer = window.setInterval(() => void load(true), 30_000)
   scheduleMinuteTick()
   document.addEventListener('visibilitychange', onVisible)
+  // 全站版本探测发现地图已更新时，立刻重取占道数据，按新道路要素渲染
+  stopMapUpdated = onMapUpdated(() => void load(true))
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(timer)
   window.clearTimeout(minuteTimer)
   document.removeEventListener('visibilitychange', onVisible)
+  stopMapUpdated?.()
 })
 
 const emptyHint = computed(() => {
@@ -215,17 +233,24 @@ const emptyHint = computed(() => {
           reset-align="left-top"
         />
         <p v-if="emptyHint" class="live-empty" role="status">{{ emptyHint }}</p>
-        <!-- 「全部占道」按车型图例（形状 + 各自颜色）；「仅显示道路」保持全幅 / 半幅 / 不占道 -->
-        <div v-if="tab === 'all'" class="vehicle-legend map-legend live-legend device-legend">
-          <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
+        <!-- 「全部占道」按车辆图例（形状 + 各自颜色）；「仅显示道路」按道路图例（全幅 / 半幅 / 不占道） -->
+        <div
+          v-if="tab === 'all' && deviceLegends.length"
+          class="vehicle-legend map-legend live-legend device-legend"
+        >
+          <span v-for="item in deviceLegends" :key="item.id ?? item.vehicleType">
             <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
             {{ item.name }}
           </span>
         </div>
-        <div v-else class="vehicle-legend map-legend live-legend">
-          <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
-          <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
-          <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
+        <div
+          v-else-if="tab !== 'all' && roadLegendItems.length"
+          class="vehicle-legend map-legend live-legend"
+        >
+          <span v-for="item in roadLegendItems" :key="item.id ?? item.roadTone">
+            <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+            {{ item.name }}
+          </span>
         </div>
       </div>
     </div>

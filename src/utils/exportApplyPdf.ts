@@ -47,10 +47,10 @@ export interface PdfMapSource {
 
 export interface PdfExportOptions {
   /**
-   * 表单与地图气泡里是否出现「申请单位」。
+   * 表单里是否出现「申请单位」。
    *
-   * 劳务分包（LABOR）只能看自己提交的单，单位就是自己，表格首行与气泡都不再重复；
-   * 管理端（片区经理 / 场保部）要看是谁报的，保持展示。默认 true，行为与改动前一致。
+   * 劳务分包（LABOR）只看自己提交的单，表单首行不再重复单位；管理端（片区经理 / 场保部）
+   * 要看是谁报的，默认展示。地图气泡始终带申请单位（与页面气泡同口径），不受此开关影响。
    */
   showUnit?: boolean
 }
@@ -70,7 +70,7 @@ export async function exportApplyPdf(
   // 先算出表单各行的排版结果：地图单元格的高度决定贴图的宽高比，
   // 贴图按这个比例裁viewBox，才能正好铺满单元格而不留大片空白
   const metrics = measureForm(app, source.features)
-  const art = buildMapSvg(app, source, metrics.mapAspect, showUnit)
+  const art = buildMapSvg(app, source, metrics.mapAspect)
   const image = await loadSvg(art.svg).catch(() => null)
   const canvas = paintForm(app, image, art, metrics, showUnit)
   const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.86))
@@ -751,7 +751,7 @@ interface MapArt {
  * 具体形状定义与总图 PDF / 页面图例共用 pdfMapStyle.deviceShapeSvg。
  */
 
-function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, showUnit: boolean): MapArt {
+function buildMapSvg(app: Application, source: PdfMapSource, aspect: number): MapArt {
   const inner = source.baseContent.replace(/^[\s\S]*?<svg[^>]*>/i, '').replace(/<\/svg>\s*$/i, '')
   const roads = source.features.filter(
     (feature): feature is MapFeature & { geometry: { kind: 'polyline'; points: [number, number][]; lengthM: number } } =>
@@ -793,18 +793,14 @@ function buildMapSvg(app: Application, source: PdfMapSource, aspect: number, sho
       y: cy,
       // 引线统一黑色（点位色用于符号）；符号用 liveDeviceOf 的车型形状与颜色
       color: point.color || device.color,
-      // 标题首段固定是「申请单位」，与页面上的气泡（详情 / 总图 / 实时地图）同一口径；
-      // 劳务端的导出不带单位（只看自己提交的单），只留「车型 · N 辆 · 幅别」
-      title: showUnit
-        ? bubbleHeadline(
-            unitAlias(app),
-            point.vehicle
-              ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
-              : '路段占道',
-          )
-        : point.vehicle
+      // 气泡标题首段始终是「申请单位」（四字别名），与页面详情 / 总图 / 实时地图气泡同一口径；
+      // 表单是否单列申请单位行由 showUnit 控制，气泡不受影响
+      title: bubbleHeadline(
+        unitAlias(app),
+        point.vehicle
           ? stopTitle({ type: point.vehicle.type, count: point.vehicle.count, occupyType: point.vehicle.occupyType })
           : '路段占道',
+      ),
       // 符号外缘：含白色外框描边（三角顶点略高 1.05 倍），连线贴到外框外缘
       r: symbolR * ((device.shape === 'triangle' ? 1.05 : 1) + DEVICE_MARKER_OUTLINE_RATIO / 2),
       detail: point.range,

@@ -296,6 +296,20 @@ input[type='range'] {
   word-break: break-word;
 }
 
+/* 详情页「占道区域」：圆点取片区维护色，与划片区管理 / 移动端选项色一致 */
+.kv .district-kv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kv .district-kv i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
 /* 轻提示只做展示，不吃点击：避免提示出现的两秒内盖住底部浮动按钮 */
 .toast {
   pointer-events: none;
@@ -585,8 +599,8 @@ input[type='range'] {
    */
   pointer-events: none;
   padding: 1px 2px;
-  /* 气泡外框统一蓝色（不再按车型 / 主题色着色） */
-  border: 1.2px solid #3b7cff;
+  /* 气泡外框默认统一蓝色；劳务总图通过 --pb-color 按单据状态着色 */
+  border: 1.2px solid var(--pb-color, #3b7cff);
   border-radius: 5px;
   background: #fff;
   /* 不裁切：iOS 上圆角 + 圆角裁切会把第二行的下缘切掉 */
@@ -700,7 +714,7 @@ input[type='range'] {
 
 .pin-bubble-tail .pin-tail-outline {
   fill: #fff;
-  stroke: #3b7cff;
+  stroke: var(--pb-color, #3b7cff);
   stroke-width: var(--pb-border, 1.2px);
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -2048,6 +2062,122 @@ input[type='range'] {
 
 
 
+/* 占道区域：A/B/C/D 四个片区单选项（颜色取自划片区管理的片区颜色） */
+.form-sheet .form-row.district-row {
+  gap: 8px;
+}
+
+.district-options {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.district-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 2px;
+  border: 1.5px solid #d5deea;
+  border-radius: 9px;
+  background: #f7f9fc;
+  color: #334155;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.district-option > i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--district-color, #3b7cff);
+  box-shadow: 0 0 0 1.5px #fff;
+}
+
+/* 选中态与「申请时段」tab 选中完全一致：同一个蓝色底 + 白字 */
+.district-option.on {
+  border-color: #2457d6;
+  background: #2457d6;
+  color: #fff;
+  box-shadow: none;
+}
+
+.district-option.on > i {
+  background: #fff;
+  box-shadow: none;
+}
+
+.district-option:active {
+  transform: scale(0.97);
+}
+
+.district-empty {
+  grid-column: 1 / -1;
+  text-align: right;
+  color: #8b95a8;
+  font-size: 13px;
+}
+
+/* 选段页顶部提示：当前占道区域与可选道路范围 */
+.pick-district-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.pick-district-bar > i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--district-color, #3b7cff);
+}
+
+.pick-district-bar > span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.pick-district-bar b {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.pick-district-bar > em {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-style: normal;
+  color: #7b8798;
+  font-size: 11.5px;
+}
+
 /* 申请时段 / 占道时段：值都强制一行展示，宽度不足时按视口等比收紧字号，不换行不截断 */
 .form-sheet .form-row[data-field="time"],
 .form-sheet .form-row[data-field="occupy-time"] {
@@ -3182,4 +3312,35 @@ input[type='range'] {
   .reason-history-head > em {
     font-size: 11px;
   }
+}
+
+
+/* 占道总图劳务视角：气泡状态色图例（审批角色不显示，原有页面不变） */
+.overview-status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: #5b6572;
+}
+.overview-status-label {
+  color: #8a5a00;
+  font-weight: 600;
+}
+.overview-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.overview-status-item i {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 11px;
+  border: 1.5px solid #3b7cff;
+  border-radius: 4px;
+  background: #fff;
 }

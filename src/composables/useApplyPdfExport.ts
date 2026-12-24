@@ -16,7 +16,7 @@ import { exportApplyPdf } from '@/utils/exportApplyPdf'
  */
 export interface ApplyPdfExportOptions {
   /**
-   * 是否在表单与地图气泡里展示「申请单位」。
+   * 是否在表单里展示「申请单位」；地图气泡始终带申请单位（四字别名）。
    * 劳务端传 false（只看自己提交的单），管理端不传（保持默认 true）。
    */
   showUnit?: boolean

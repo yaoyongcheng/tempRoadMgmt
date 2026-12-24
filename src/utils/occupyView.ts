@@ -1,5 +1,6 @@
-import { ROAD_HEX, type Application, type MapFeature, type OccupySegment, type OccupyType, type VehicleLine } from '@/types'
+import type { Application, MapFeature, OccupySegment, OccupyType, VehicleLine } from '@/types'
 import { occupyWidthText } from './format'
+import { resolveRoadColor } from './mapLegends'
 import type { AppPoint } from './points'
 import { applyPeriodText, cycleStartOf, occupySpanText, shiftRangeText } from './time'
 
@@ -30,16 +31,16 @@ export function roadColorsFor(segments: { featureId: string }[]): Record<string,
   return Object.fromEntries(segments.map((seg, index) => [seg.featureId, roadPaletteColor(index)]))
 }
 
-/** 路段占道状态 → 地图高亮色：与实时地图「仅显示道路」图例同一口径（全幅红 / 半幅黄） */
+/** 路段占道状态 → 地图高亮色：与实时地图「仅显示道路」图例同一口径（全幅 / 半幅图例配置色） */
 export function occupyRoadColor(occupyType: OccupyType): string {
-  return occupyType === 'FULL' ? ROAD_HEX.full : ROAD_HEX.half
+  return resolveRoadColor(occupyType === 'FULL' ? 'full' : 'half')
 }
 
 /**
  * 详情页地图 / 导出 PDF 的占道路段取色：
- * - 本单占道（有点位）的路段按幅别着色：全幅 = ROAD_HEX.full，半幅 = ROAD_HEX.half；
+ * - 本单占道（有点位）的路段按幅别着色：取启用中的「全幅 / 半幅」图例颜色；
  * - 未占道路段不返回颜色，保持底图道路原本的绿色。
- * 同一路段多条记录里只要有一条全幅，优先显示全幅红。
+ * 同一路段多条记录里只要有一条全幅，优先显示全幅色。
  */
 export function roadMapColors(
   segments: { featureId: string; occupyType: OccupyType }[],

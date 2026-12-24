@@ -1,13 +1,20 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { LiveShape } from '@/utils/liveRoads'
+import { customLegendShapePoints, isCustomLegendShape } from '@/utils/legendShapes'
 
-/** 实时地图「全部占道」图例的形状记号：□ 汽车吊 / ○ 天泵 / ◇ 随车吊 / △ 地泵 / ☆ 登高车 / ◎ 其他 */
-defineProps<{ shape: LiveShape; color: string }>()
+/** 图例 / 地图点位形状记号：内置 □ ○ ◇ △ ☆ ◎，以及自定义多边形 / 星形（poly:N / star:N） */
+const props = defineProps<{ shape: LiveShape; color: string }>()
+
+const customPoints = computed(() =>
+  isCustomLegendShape(props.shape) ? customLegendShapePoints(props.shape, 8, 8, 6.4) : '',
+)
 </script>
 
 <template>
   <svg class="device-shape" viewBox="0 0 16 16" aria-hidden="true">
-    <rect v-if="shape === 'square'" x="3" y="3" width="10" height="10" rx="1" :fill="color" />
+    <polygon v-if="customPoints" :points="customPoints" :fill="color" />
+    <rect v-else-if="shape === 'square'" x="3" y="3" width="10" height="10" rx="1" :fill="color" />
     <circle v-else-if="shape === 'circle'" cx="8" cy="8" r="5.4" :fill="color" />
     <polygon v-else-if="shape === 'diamond'" points="8,1.8 14.2,8 8,14.2 1.8,8" :fill="color" />
     <polygon v-else-if="shape === 'triangle'" points="8,2.2 14.2,13.4 1.8,13.4" :fill="color" />

@@ -104,15 +104,40 @@ export function withStopSummary(form: FormValue): FormValue {
   }
 }
 
+/** 申请单位展示名最多 4 个字（与后端 UnitShortMaxRunes 一致） */
+export const UNIT_SHORT_MAX = 4
+
+/** 按字符（Unicode 码点）截断到 4 个字：中文 / 英文 / 数字均算 1 个字 */
+export function limitUnitShort(value: string): string {
+  return Array.from(value ?? '').slice(0, UNIT_SHORT_MAX).join('')
+}
+
+/** 联系电话格式：与后端 phonePattern 同口径（6~20 位数字 / + / -） */
+export const PHONE_PATTERN = /^[0-9+\-]{6,20}$/
+
 export function emptyLaborForm(
-  profile: { unit: string; name: string; phone: string },
+  profile: { unit: string; unitShort?: string; name: string; phone: string },
   now = new Date(),
+  opts?: {
+    /**
+     * 通用分包账号：申请单位 / 联系人 / 联系电话三个字段均不做默认回填，保持为空。
+     * applicantUnit 仍保留账号单位作为提交时后端解析依据（移动端不展示该隐藏字段）。
+     */
+    blankIdentity?: boolean
+  },
 ): FormValue {
   void now
+  const blankIdentity = opts?.blankIdentity === true
   return {
     applicantUnit: profile.unit,
-    contact: profile.name,
-    phone: profile.phone,
+    // 申请页上的「申请单位」是随单可改的四字展示名：默认取账号维护的四字别名，
+    // 别名缺失时退回单位全称截前 4 个字，保证输入框初始值不超过 4 个字。
+    unitShort: blankIdentity
+      ? ''
+      : limitUnitShort((profile.unitShort ?? '').trim() || (profile.unit ?? '').trim()),
+    districtId: null,
+    contact: blankIdentity ? '' : profile.name,
+    phone: blankIdentity ? '' : profile.phone,
     reason: '',
     purpose: '',
     // 申请时段、占道位置、占道时段在新建时都留空：都要用户自己选，
@@ -175,6 +200,8 @@ export function formFromApp(app: Application): FormValue {
   const cycleStart = cycleStartOf(app) || app.date
   return {
     applicantUnit: app.applicantUnit,
+    unitShort: limitUnitShort((app.unitShort ?? '').trim() || (app.applicantUnit ?? '').trim()),
+    districtId: app.districtId ?? null,
     contact: app.contact,
     phone: app.phone,
     reason: app.reason,
@@ -196,6 +223,7 @@ export function formFromApp(app: Application): FormValue {
 /** 校验失败要定位到的字段（对应模板里的 data-field） */
 export type FormField =
   | 'unit'
+  | 'district'
   | 'contact'
   | 'phone'
   | 'occupy'
@@ -225,16 +253,32 @@ export function step1Issue(
     requireOccupy?: boolean
     /** 劳务端：占道时段段由用户自己选，没选就提交不了 */
     requireSlot?: boolean
+    /** 移动端申请页：申请单位（四字展示名）必填且最多 4 个字 */
+    requireUnitShort?: boolean
+    /** 移动端申请页：占道区域必选（选后占道位置只展示该区域道路） */
+    requireDistrict?: boolean
   },
 ): FormIssue | null {
   const requireReason = opts?.requireReason !== false
   const requireSafety = opts?.requireSafety !== false
   // 占道位置由地图选段带出类型时（withMap），不单独要求先选类型
   const requireOccupy = opts?.requireOccupy !== false
-  if (!form.applicantUnit.trim()) return { field: 'unit', message: '请填写申请单位' }
+  if (opts?.requireUnitShort) {
+    const unitShort = (form.unitShort ?? '').trim()
+    if (!unitShort) return { field: 'unit', message: '请填写申请单位' }
+    if (Array.from(unitShort).length > UNIT_SHORT_MAX)
+      return { field: 'unit', message: '申请单位最多 4 个字' }
+  } else if (!form.applicantUnit.trim()) {
+    return { field: 'unit', message: '请填写申请单位' }
+  }
+  if (opts?.requireDistrict && !form.districtId) {
+    return { field: 'district', message: '请选择占道区域' }
+  }
   if (requireOccupy && !form.defaultOccupy) return { field: 'occupy', message: '请选择占道类型' }
   if (!form.contact.trim()) return { field: 'contact', message: '请填写联系人' }
   if (!form.phone.trim()) return { field: 'phone', message: '请填写联系电话' }
+  if (!PHONE_PATTERN.test(form.phone.trim()))
+    return { field: 'phone', message: '联系电话格式不正确' }
   // 申请时段在表单里位于「占道位置」之上，报错顺序也按这个来
   if (opts?.requireSlot) {
     const issue = shiftDateIssue(form.date)

@@ -22,6 +22,7 @@ const ICONS = {
   down: '<path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>',
   search:
     '<circle cx="11" cy="11" r="6.5"/><path d="M16 16.5 20 20.5" stroke-linecap="round"/>',
+  copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6.5A1.5 1.5 0 0 0 14.5 5h-8A1.5 1.5 0 0 0 5 6.5v8A1.5 1.5 0 0 0 6.5 16H8" stroke-linecap="round"/>',
   plus: '<path d="M12 5v14M5 12h14" stroke-linecap="round"/>',
   minus: '<path d="M5 12h14" stroke-linecap="round"/>',
   close: '<path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"/>',
@@ -63,6 +64,10 @@ const ICONS = {
   book: '<path d="M5 5.5h6a3 3 0 0 1 3 3V20a2.5 2.5 0 0 0-2.5-2.5H5V5.5z" stroke-linejoin="round"/><path d="M19 5.5h-3a3 3 0 0 0-3 3V20" stroke-linejoin="round"/>',
   shield:
     '<path d="M12 3.5 19 6v6c0 4-3 7.2-7 8.5-4-1.3-7-4.5-7-8.5V6l7-2.5z" stroke-linejoin="round"/><path d="m9.2 12 2 2 3.6-4" stroke-linecap="round" stroke-linejoin="round"/>',
+  legend:
+    '<rect x="4" y="5" width="16" height="14" rx="2"/><rect x="7" y="8.5" width="3.5" height="3.5" rx="0.8"/><path d="M13 9h4.5M13 13.5h4.5M7.5 15.2h3" stroke-linecap="round"/>',
+  external:
+    '<path d="M13.5 5H19v5.5M19 5l-7.5 7.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.5 6.5H7A1.5 1.5 0 0 0 5.5 8v9A1.5 1.5 0 0 0 7 18.5h9a1.5 1.5 0 0 0 1.5-1.5v-3.5" stroke-linecap="round" stroke-linejoin="round"/>',
 } as const
 
 const inner = computed(() => ICONS[props.name as keyof typeof ICONS] ?? ICONS.doc)

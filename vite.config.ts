@@ -15,18 +15,27 @@ import { VitePWA } from 'vite-plugin-pwa'
  */
 const API_TARGET = process.env.VITE_API_PROXY || 'http://127.0.0.1:8080'
 
+const stripProxyHeaders: NonNullable<ProxyOptions['configure']> = (proxy) => {
+  // 浏览器直连后端会带 Origin，后端的 CORS 白名单只允许固定域名；
+  // 这里是同源代理，去掉 Origin 后按普通服务端请求处理，换任何局域网 IP 都不用改后端配置。
+  proxy.on('proxyReq', (proxyReq) => {
+    proxyReq.removeHeader('origin')
+    proxyReq.removeHeader('referer')
+  })
+}
+
 const apiProxy: Record<string, ProxyOptions> = {
   '/api': {
     target: API_TARGET,
     changeOrigin: true,
-    // 浏览器直连后端会带 Origin，后端的 CORS 白名单只允许固定域名；
-    // 这里是同源代理，去掉 Origin 后按普通服务端请求处理，换任何局域网 IP 都不用改后端配置。
-    configure: (proxy) => {
-      proxy.on('proxyReq', (proxyReq) => {
-        proxyReq.removeHeader('origin')
-        proxyReq.removeHeader('referer')
-      })
-    },
+    configure: stripProxyHeaders,
+  },
+  // 地图编辑器静态站点同源代理：管理台桥接页写入编辑器会话后跳转到 /map-editor/map-locator，
+  // 与后端 Go 服务中的同路径代理保持一致（生产环境由网关转发到后端）。
+  '/map-editor': {
+    target: API_TARGET,
+    changeOrigin: true,
+    configure: stripProxyHeaders,
   },
 }
 
@@ -83,6 +92,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // 单页应用导航回退
         navigateFallback: '/index.html',
+        // 地图编辑器是独立的历史路由站点（/map-editor/*），不能被管理台 SW 回退成本应用外壳
+        navigateFallbackDenylist: [/^\/map-editor(?:\/|$)/],
         // 新 SW 接管后立刻清理旧预缓存，旧 chunk 不会被继续当作外壳返回
         cleanupOutdatedCaches: true,
         skipWaiting: true,

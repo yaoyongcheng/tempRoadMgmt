@@ -51,6 +51,8 @@ export function resolveTransition(
 ): PageTransition {
   // 首次进入：没有上一屏
   if (!from.matched.length) return 'route-none'
+  // 管理台内部切页：侧边导航常驻，直接切换不做整页滑动 / 淡入，避免外壳闪动
+  if (to.meta.admin && from.meta.admin) return 'route-none'
   // 一级页之间互切：淡入淡出（滑动会把底栏一起带走）
   if (hasTab(to) && hasTab(from)) return 'route-tab'
 

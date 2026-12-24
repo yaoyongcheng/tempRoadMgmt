@@ -15,6 +15,12 @@ declare module 'vue-router' {
     title?: string
     /** 底部标签栏归属 */
     tab?: 'home' | 'work' | 'map' | 'live' | 'mine'
+    /** 管理员桌面管理台页面（含独立登录页）：铺满窗口使用独立布局，不预热地图 / 字典，页内切页不滑动 */
+    admin?: boolean
+    /** 管理台左侧导航激活项（与 config/adminMenu 的 id 对应） */
+    adminNav?: 'accounts' | 'permissions' | 'maps' | 'legends' | 'districts' | 'flow'
+    /** 管理台顶栏副标题说明 */
+    adminSubtitle?: string
     /**
      * 页面层级，决定转场方向：进入更深一层右滑进入，回到上一层右滑退出。
      * 同层互切才看历史前进/后退（见 utils/pageTransition.ts）。
@@ -123,9 +129,93 @@ const routes: RouteRecordRaw[] = [
     path: '/map',
     name: 'overview',
     component: () => import('@/views/manager/OverviewView.vue'),
-    // 占道总图同理：片区经理与场保部同权查看，页内写操作（录入/修改/取消/同步）
-    // 仍只对场保部开放（后端接口本身也是 RoleManager），页面里按 auth.isManager 收口。
-    meta: { role: ['AREA_MANAGER', 'MANAGER'], tab: 'map', title: '占道总图', depth: 1 },
+    // 占道总图：片区经理 / 场保部查看全量审批口径；劳务分包（含通用分包）可进入只读查看
+    // 所有待审批 / 预审批 / 已审批单据。页内写操作（一键审批等）只对场保部开放，
+    // 仍由页面按 auth.isManager 与后端角色接口双重收口。
+    meta: { role: ['LABOR', 'AREA_MANAGER', 'MANAGER'], tab: 'map', title: '占道总图', depth: 1 },
+  },
+
+  // ---------------- 管理员桌面管理台（仅超级管理员，电脑端浏览器，独立登录页） ----------------
+  {
+    path: '/admin/login',
+    name: 'admin-login',
+    component: () => import('@/views/admin/AdminLoginView.vue'),
+    meta: { public: true, admin: true, title: '管理台登录', depth: 2 },
+  },
+  {
+    path: '/admin',
+    component: () => import('@/views/admin/AdminShellView.vue'),
+    redirect: '/admin/accounts',
+    meta: { role: 'SUPER_ADMIN', admin: true },
+    children: [
+      {
+        path: 'accounts',
+        name: 'admin-accounts',
+        component: () => import('@/views/admin/AdminAccountsView.vue'),
+        meta: {
+          title: '账号管理',
+          adminNav: 'accounts',
+          adminSubtitle: '维护平台登录账号，支持查询筛选、新增编辑、启用停用与删除',
+        },
+      },
+      {
+        path: 'permissions',
+        name: 'admin-permissions',
+        component: () => import('@/views/admin/AdminPermissionsView.vue'),
+        meta: {
+          title: '权限管理',
+          adminNav: 'permissions',
+          adminSubtitle: '配置内置与自定义角色的权限范围，并在角色之外为账号单独授权',
+        },
+      },
+      {
+        path: 'maps',
+        name: 'admin-maps',
+        component: () => import('@/views/admin/AdminMapsView.vue'),
+        meta: {
+          title: '地图管理',
+          adminNav: 'maps',
+          adminSubtitle: '查看地图版本与更新状态，按需同步最新地图资源',
+        },
+      },
+      {
+        path: 'legends',
+        name: 'admin-legends',
+        component: () => import('@/views/admin/AdminLegendsView.vue'),
+        meta: {
+          title: '图例管理',
+          adminNav: 'legends',
+          adminSubtitle: '配置移动端占道总图、实时地图、审批详情与导出文件展示的图例样式',
+        },
+      },
+      {
+        path: 'districts',
+        name: 'admin-districts',
+        component: () => import('@/views/admin/AdminDistrictsView.vue'),
+        meta: {
+          title: '划片区管理',
+          adminNav: 'districts',
+          adminSubtitle: '在地图上划分道路片区与道路范围，并绑定负责的片区经理账号',
+        },
+      },
+      {
+        path: 'flow',
+        name: 'admin-flow',
+        component: () => import('@/views/admin/AdminFlowView.vue'),
+        meta: {
+          title: '流程节点管理',
+          adminNav: 'flow',
+          adminSubtitle: '维护占道申请流程节点，支持扩展节点新增、复制、启停、拖拽排序与状态配置',
+        },
+      },
+    ],
+  },
+  {
+    // 地图编辑器免登录桥接页：不入菜单，由「地图管理」的打开链接在新标签页打开
+    path: '/admin/editor-sso',
+    name: 'admin-editor-sso',
+    component: () => import('@/views/admin/AdminEditorSsoView.vue'),
+    meta: { role: 'SUPER_ADMIN', admin: true, hidden: true, title: '地图编辑器', depth: 2 },
   },
 
   // ---------------- 公共 ----------------
@@ -163,11 +253,37 @@ function waitAtMost(promise: Promise<unknown>, ms: number): Promise<void> {
   })
 }
 
+/** 各角色登录后的默认落地页：管理台专属超级管理员只进管理台 */
+function homeOf(role: Role | null): string {
+  if (role === 'SUPER_ADMIN') return '/admin/accounts'
+  return role === 'LABOR' ? '/labor' : '/manager'
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  // 管理台与移动端使用相互独立的会话（令牌与用户资料分开存储）：
+  // 先按目标路由切换作用域，再校验对应作用域的登录态。
+  auth.switchScope(to.meta.admin ? 'admin' : 'biz')
   // 刷新页面时先校验令牌，避免用过期身份进入页面
   if (!auth.ready) await auth.restore()
-  const home = auth.role === 'LABOR' ? '/labor' : '/manager'
+  // 旧版本把超级管理员令牌共用存在业务键下：业务作用域不认超管身份，
+  // 清掉避免访问移动端登录页时又被重定向回管理台。
+  if (!to.meta.admin && auth.role === 'SUPER_ADMIN') auth.logoutLocal()
+  const home = homeOf(auth.role)
+
+  // 管理台独立登录页：超管已登录则直接进管理台；业务角色登录态允许打开以切换管理台账号
+  if (to.name === 'admin-login') {
+    return auth.authed && auth.role === 'SUPER_ADMIN' ? { path: '/admin/accounts', replace: true } : true
+  }
+  // 管理台只允许超级管理员：未登录或业务角色一律回管理台独立登录页，不走业务登录页
+  if (to.meta.admin) {
+    if (!auth.authed || auth.role !== 'SUPER_ADMIN') {
+      const raw = to.fullPath
+      const query = raw.startsWith('/admin/') && !raw.startsWith('/admin/login') ? { redirect: raw } : {}
+      return { path: '/admin/login', replace: true, query }
+    }
+    return true
+  }
 
   if (to.meta.public) {
     return auth.authed && auth.role ? { path: home, replace: true } : true
@@ -185,7 +301,8 @@ router.beforeEach(async (to) => {
   }
   // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口。
   // 占道总图首屏由 overview-bundle 一次带回 site + meta，不再在这里串行预热两次请求。
-  if (to.name !== 'overview') {
+  // 管理台各页不依赖地图 / 字典，跳过预热避免进入管理台时多等两次请求。
+  if (to.name !== 'overview' && !to.meta.admin) {
     const map = useMapStore()
     const meta = useMetaStore()
     await waitAtMost(Promise.all([map.ensure(), meta.ensure()]), PREHEAT_TIMEOUT)

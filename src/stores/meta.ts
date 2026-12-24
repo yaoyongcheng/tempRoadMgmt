@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import type { MetaData } from '@/types'
 import { PURPOSES, REJECT_PRESETS, SAFETY_OPTIONS, VEHICLE_TYPES } from '@/types'
 import { fetchMeta } from '@/api/service'
+import { DEFAULT_MAP_LEGENDS, resetActiveLegends, setActiveLegends } from '@/utils/mapLegends'
 import type { MetaVO } from '@/api/vo'
 import { ApiError } from '@/api/http'
 
@@ -30,6 +31,7 @@ const FALLBACK: MetaData = {
   // 0 = 同路段占道时段只要重叠（>0 分钟）就算冲突；后端 OCCUPY_CONFLICT_OVERLAP_MINUTES 同口径
   conflictOverlapMinutes: 0,
   deadline: '15:30',
+  legends: DEFAULT_MAP_LEGENDS,
 }
 
 /**
@@ -43,6 +45,9 @@ export const useMetaStore = defineStore('meta', () => {
   const loading = ref(false)
   const error = ref('')
 
+  // 初始 / 切换账号未加载字典前，图例运行时回到内置默认，避免沿用上一个账号的配置
+  resetActiveLegends()
+
   let pending: Promise<void> | null = null
 
   async function load(force = false): Promise<void> {
@@ -52,8 +57,7 @@ export const useMetaStore = defineStore('meta', () => {
     error.value = ''
     pending = (async () => {
       try {
-        data.value = await fetchMeta()
-        loaded.value = true
+        applyMeta(await fetchMeta())
       } catch (err) {
         error.value = err instanceof ApiError ? err.message : '字典加载失败'
       } finally {
@@ -70,9 +74,12 @@ export const useMetaStore = defineStore('meta', () => {
 
   /** 用批量接口（overview-bundle）里附带的字典直接填充 store，与 `load()` 同构 */
   function applyMeta(vo: MetaVO): void {
-    data.value = vo
+    // 旧版服务端不返回 legends 时使用内置默认；数组（含空数组）按服务端启用配置生效
+    const legends = Array.isArray(vo.legends) ? vo.legends : DEFAULT_MAP_LEGENDS
+    data.value = { ...vo, legends }
     loaded.value = true
     error.value = ''
+    setActiveLegends(legends)
   }
 
   return { data, loaded, loading, error, load, ensure, applyMeta }

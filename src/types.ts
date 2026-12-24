@@ -1,5 +1,8 @@
-/** 角色：劳务分包 / 项目管理人员（场保部） */
-export type Role = 'LABOR' | 'AREA_MANAGER' | 'MANAGER'
+/**
+ * 业务角色：劳务分包 / 片区经理 / 场保部；SUPER_ADMIN 为管理台专属超级管理员，
+ * 只能从管理台独立登录页（/admin/login）登录，不参与业务端页面。
+ */
+export type Role = 'LABOR' | 'AREA_MANAGER' | 'MANAGER' | 'SUPER_ADMIN'
 
 /** 占道方式：全幅 / 半幅 */
 export type OccupyType = 'FULL' | 'HALF'
@@ -10,7 +13,15 @@ export type OccupyType = 'FULL' | 'HALF'
  */
 export type AppStatus = 'DRAFT' | 'PENDING' | 'SITE_PENDING' | 'APPROVED' | 'REJECTED'
 
-export type VehicleType = '汽车吊' | '天泵' | '随车吊' | '地泵' | '登高车' | '混凝土泵车' | '其他'
+export type VehicleType =
+  | '汽车吊'
+  | '天泵'
+  | '随车吊'
+  | '地泵'
+  | '登高车'
+  | '混凝土泵车'
+  | '其他'
+  | (string & {})
 
 export type SafetyMeasure =
   | '交通警示标志'
@@ -29,6 +40,34 @@ export type Source = 'LABOR' | 'MANAGER'
 
 /** 总图着色语义 */
 export type RoadTone = 'full' | 'half' | 'free' | 'conflict'
+
+/** 内置图例形状：与后端 MapLegend / 地图点位符号 / PDF 图例一致 */
+export type BuiltinLegendShape = 'square' | 'circle' | 'diamond' | 'triangle' | 'star' | 'target'
+
+/** 图例形状：内置 6 种，或自定义形状编码 poly:<边数> / star:<角数>（数量 3~12） */
+export type LegendShape = BuiltinLegendShape | `poly:${number}` | `star:${number}`
+
+/** 图例类型：车辆图例（绑定车辆类型）/ 道路图例（绑定道路状态） */
+export type LegendType = 'VEHICLE' | 'ROAD'
+
+/** 道路图例绑定的道路状态（与 RoadTone 大写一一对应） */
+export type RoadLegendTone = 'FULL' | 'HALF' | 'FREE' | 'CONFLICT'
+
+/** 移动端使用的图例配置（GET /api/meta 下发，管理台可维护） */
+export interface MapLegendConfig {
+  id?: number
+  legendType: LegendType
+  name: string
+  color: string
+  shape: LegendShape
+  /** 车辆图例绑定的车辆类型（道路图例为空串） */
+  vehicleType: string
+  /** 道路图例绑定的道路状态（车辆图例为空串） */
+  roadTone: RoadLegendTone | ''
+  description?: string
+  sortNo?: number
+  enabled?: boolean
+}
 
 export interface PolylineGeom {
   kind: 'polyline'
@@ -183,6 +222,8 @@ export interface Application {
   contact: string
   phone: string
   reason: string
+  /** 占道区域（A/B/C/D 片区 id）：详情 / 审批详情在申请原因下展示；旧单据可能为空 */
+  districtId?: number | null
   purpose: Purpose
   date: string
   /** 跨日时段的结束日期；旧接口没有该字段 */
@@ -221,7 +262,16 @@ export interface Application {
 }
 
 export interface FormValue {
+  /** 申请单位全称（账号单位，随单保存，审批详情 / 导出展示用） */
   applicantUnit: string
+  /** 申请单位四字展示名（移动端申请页可修改，最多 4 个字，列表与气泡展示用） */
+  unitShort: string
+  /**
+   * 占道区域（划片区管理中的 A/B/C/D 区 id）：新建申请时先选区域，
+   * 进入「占道位置」只允许选择该区域范围内的道路（交界道路随区域归属可共用）。
+   * null 表示尚未选择；仅用于移动端选路段过滤与草稿保存。
+   */
+  districtId: number | null
   contact: string
   phone: string
   reason: string
@@ -282,6 +332,8 @@ export interface MetaData {
   maxPhotos: number
   conflictOverlapMinutes: number
   deadline: string
+  /** 启用中的图例配置（车辆图例 + 道路图例），驱动移动端图例与点位样式 */
+  legends: MapLegendConfig[]
 }
 
 export const VEHICLE_TYPES: VehicleType[] = ['汽车吊', '天泵', '随车吊', '地泵', '登高车', '其他']

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import type { MapFeature, RoadTone } from '@/types'
-import { ROAD_HEX, DEVICE_COLORS } from '@/types'
+import type { LegendShape, MapFeature, RoadTone } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { distanceToPolyline, pointAlong, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
 import { layoutBubbles, leaderOf, type BubbleRect, type BubbleSpec } from '@/utils/bubbleLayout'
 import { bubbleTailGeo, type BubbleTailGeo } from '@/utils/bubbleTail'
 import { DEVICE_MARKER_OUTLINE_RATIO, deviceMarkerWidth, roadBandWidth } from '@/utils/roadBand'
 import { bubbleParts, type BubbleTextPart } from '@/utils/bubbleText'
-import VehicleGlyph from './VehicleGlyph.vue'
+import { roadLegends, resolveRoadColor, vehicleLegends } from '@/utils/mapLegends'
+import { customLegendShapePoints, isCustomLegendShape } from '@/utils/legendShapes'
+import DeviceShapeGlyph from './DeviceShapeGlyph.vue'
 import type { MapBubble, MapSlice, MapViewState } from './types'
 
 const props = withDefaults(
@@ -47,8 +48,8 @@ const props = withDefaults(
       featureId: string
       atM: number
       color: string
-      /** 点位形状：不传按圆点画（实时地图「全部占道」按车型传 □ / ○ / ◇ / △ / ☆ / ◎） */
-      shape?: 'square' | 'circle' | 'diamond' | 'triangle' | 'star' | 'target'
+      /** 点位形状：不传按圆点画；内置形状按车型画 □ / ○ / ◇ / △ / ☆ / ◎，另支持自定义形状 poly:N / star:N */
+      shape?: LegendShape
       /** 点位角标（如序号 1、2），只做展示，不参与命中 */
       label?: string
       minM?: number
@@ -75,6 +76,8 @@ const props = withDefaults(
       color: string
       title: string
       subtitle: string
+      /** 气泡框描边色（按单据状态区分）：不传时沿用默认统一蓝色 */
+      borderColor?: string
     }[]
     interactive?: boolean
     showLegend?: boolean
@@ -93,6 +96,24 @@ const props = withDefaults(
      * 避免「先到位的空底图把视图重置掉」。
      */
     initialView?: MapViewState | null
+    /**
+     * 置灰（当前不可选）的道路：如选段页已选占道区域后，区域外的道路盖一层浅灰。
+     * 只影响绘制，点击命中仍会回传 featureId，由页面按区域规则提示不可选。
+     */
+    mutedIds?: string[]
+    /**
+     * 片区边界叠加层（管理台「划片区管理」用）：按地图坐标绘制多边形边界与区域字母标记。
+     * 只作可视化，不参与路段的点击命中。
+     */
+    regions?: {
+      id: string
+      label: string
+      color: string
+      points: [number, number][]
+      /** 区域字母标记位置（地图坐标）；不传取多边形质心 */
+      labelX?: number
+      labelY?: number
+    }[]
     /**
      * 地图底部被页面浮层（如总图图例）占掉的高度（屏幕像素）。
      * 气泡排版会把这块让出来，避免气泡落在图例下面被压住文字；
@@ -124,6 +145,8 @@ const props = withDefaults(
     badges: () => [],
     bubbles: () => [],
     markers: () => [],
+    mutedIds: () => [],
+    regions: () => [],
     pointBubbles: () => [],
     markerDraggable: true,
     tapLocked: false,
@@ -388,8 +411,9 @@ function tapSlop(): number {
 }
 const velocity = { x: 0, y: 0 }
 
-/** 图例车辆类型：与字典保持同一口径（登高车为设计稿新增，其他为兜底类型） */
-const MAP_VEHICLES = ['汽车吊', '天泵', '随车吊', '地泵', '登高车', '其他']
+/** 图例：读取 /api/meta 下发的启用配置（与实时地图 / 总图动态同步） */
+const legendRoads = computed(() => roadLegends(props.showConflictLegend))
+const legendVehicles = computed(() => vehicleLegends())
 
 const roads = computed(() => map.roads)
 
@@ -466,8 +490,8 @@ function toneStroke(road: MapFeature): { stroke: string; width: number } | null 
   // 页面指定了颜色（详情页：与 PDF 同一套按路段取色）就照它画，不再统一涂蓝
   if (custom) return { stroke: custom, width }
   if (primary) return { stroke: '#0F3D91', width }
-  if (conflict) return { stroke: ROAD_HEX.conflict, width }
-  if (tone && tone !== 'free') return { stroke: ROAD_HEX[tone], width }
+  if (conflict) return { stroke: resolveRoadColor('conflict'), width }
+  if (tone && tone !== 'free') return { stroke: resolveRoadColor(tone), width }
   if (picked) return { stroke: '#0F3D91', width }
   return null
 }
@@ -488,6 +512,35 @@ const roadShapes = computed(() =>
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+)
+
+/** 不可选道路（区域外）置灰：盖在底图绿带之上、高亮与点位之下，仍可被点击命中并提示 */
+const mutedRoadShapes = computed(() => {
+  if (!props.mutedIds.length) return []
+  const muted = new Set(props.mutedIds)
+  return roads.value
+    .filter((road) => muted.has(road.id) && road.geometry.kind === 'polyline')
+    .map((road) => ({
+      id: road.id,
+      points: (road.geometry as { points: [number, number][] }).points
+        .map((point) => point.join(','))
+        .join(' '),
+      width: bandWidth(road) * 1.15,
+    }))
+})
+
+/** 片区边界叠加层：多边形顶点拼成 points；字母标记取传入坐标或质心 */
+const regionViews = computed(() =>
+  props.regions.map((region) => {
+    const points = region.points.map((point) => point.join(',')).join(' ')
+    const cx =
+      region.labelX ??
+      region.points.reduce((sum, point) => sum + point[0], 0) / Math.max(region.points.length, 1)
+    const cy =
+      region.labelY ??
+      region.points.reduce((sum, point) => sum + point[1], 0) / Math.max(region.points.length, 1)
+    return { ...region, points, cx, cy }
+  }),
 )
 
 /**
@@ -547,7 +600,7 @@ const badgeViews = computed(() => {
       const cy = Math.min(Math.max(spot.y, 14 * unit.value), viewBoxSize.value.h - 16 * unit.value)
       return {
         ...badge,
-        color: badge.color || ROAD_HEX.conflict,
+        color: badge.color || resolveRoadColor('conflict'),
         w,
         h,
         cx,
@@ -955,7 +1008,7 @@ const bubbleLayout = computed(() => {
         titleParts: bubbleParts(title),
         subParts: bubbleParts(subtitle),
         hint: props.bubbleHint,
-        color: ROAD_HEX[bubble.tone] || '#0F3D91',
+        color: resolveRoadColor(bubble.tone) || '#0F3D91',
       },
       mid,
       ax,
@@ -1191,6 +1244,8 @@ interface PinBubbleView {
   titleParts: BubbleTextPart[]
   subParts: BubbleTextPart[]
   color: string
+  /** 气泡框描边色：不传时沿用默认蓝色（审批角色 / 实时地图 / 详情页不变） */
+  borderColor?: string
   z: number
   /** 超窄屏（容器 ≤340px）紧凑字号：8.5px，宽度才够三列排布 */
   compact: boolean
@@ -1297,7 +1352,7 @@ interface PinLayoutEntry {
   h: number
   /** 点位在冻结视图主边界之外：气泡允许在屏幕外，随平移到进入视野 */
   offscreen: boolean
-  bubble: { id: string; color: string; title: string; subtitle: string }
+  bubble: { id: string; color: string; title: string; subtitle: string; borderColor?: string }
 }
 
 /**
@@ -1527,6 +1582,7 @@ const pinBubbleViews = computed<PinBubbleView[]>(() => {
       titleParts: bubbleParts(entry.bubble.title),
       subParts: bubbleParts(entry.bubble.subtitle),
       color: props.bubbleMono ? '#000000' : (entry.bubble.color ?? '#0F3D91'),
+      borderColor: props.bubbleMono ? undefined : entry.bubble.borderColor,
       compact,
       dense,
       outsideMap:
@@ -2531,6 +2587,32 @@ defineExpose({ reset, getView })
 
       <div class="map-transform is-overlay" :style="{ transform: mapTransform }">
         <svg ref="svgRef" class="map-overlay" :viewBox="map.viewBox">
+          <g v-if="regionViews.length" class="map-region-overlays">
+            <g v-for="region in regionViews" :key="`region-${region.id}`">
+              <polygon
+                :points="region.points"
+                :fill="region.color"
+                fill-opacity="0.08"
+                :stroke="region.color"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+              <g :transform="`translate(${region.cx} ${region.cy})`">
+                <circle r="8.5" :fill="region.color" stroke="#ffffff" stroke-width="1.6" />
+                <text
+                  text-anchor="middle"
+                  y="3.4"
+                  font-size="10"
+                  font-weight="700"
+                  fill="#ffffff"
+                >
+                  {{ region.label }}
+                </text>
+              </g>
+            </g>
+          </g>
+
           <g>
             <template v-for="road in roadShapes" :key="road.id">
               <polyline
@@ -2544,11 +2626,26 @@ defineExpose({ reset, getView })
             </template>
           </g>
 
+          <!-- 区域外道路置灰：视觉上区分当前占道区域的可选道路，交界道路在所属区域下保持高亮可选 -->
+          <g v-if="mutedRoadShapes.length" class="map-muted-roads">
+            <polyline
+              v-for="road in mutedRoadShapes"
+              :key="`muted-${road.id}`"
+              :points="road.points"
+              fill="none"
+              stroke="#D5DCE5"
+              :stroke-width="road.width"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              opacity="0.92"
+            />
+          </g>
+
           <g v-for="dash in dashedViews" :key="`dash-${dash.id}`">
             <polyline
               :points="dash.points"
               fill="none"
-              :stroke="ROAD_HEX.conflict"
+              :stroke="resolveRoadColor('conflict')"
               :stroke-width="dash.width"
               :stroke-dasharray="`${dash.width} ${dash.width}`"
               stroke-linecap="round"
@@ -2625,6 +2722,14 @@ defineExpose({ reset, getView })
             <polygon
               v-else-if="marker.shape === 'star'"
               :points="starPoints(marker.x, marker.y, marker.r, marker.r * 0.426)"
+              :fill="marker.color"
+              stroke="#ffffff"
+              :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
+              stroke-linejoin="round"
+            />
+            <polygon
+              v-else-if="isCustomLegendShape(marker.shape)"
+              :points="customLegendShapePoints(marker.shape, marker.x, marker.y, marker.r)"
               :fill="marker.color"
               stroke="#ffffff"
               :stroke-width="marker.r * DEVICE_MARKER_OUTLINE_RATIO"
@@ -2798,6 +2903,8 @@ defineExpose({ reset, getView })
             minHeight: `${pin.h}px`,
             // 与 .pin-bubble 的描边保持同一口径：尾角外轮廓的描边宽度与气泡框一致
             '--pb-border': `${pin.border}px`,
+            // 气泡框 / 尾角颜色：默认统一蓝色，劳务总图按单据状态传入覆盖
+            '--pb-color': pin.borderColor || '#3b7cff',
             zIndex: pin.z,
           }"
         >
@@ -2898,18 +3005,16 @@ defineExpose({ reset, getView })
     </div>
 
     <div v-if="showLegend" class="legend">
-      <div class="legend-row">
-        <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
-        <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
-        <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
-        <span v-if="showConflictLegend"
-          ><i :style="{ background: ROAD_HEX.conflict }" />占道冲突</span
-        >
+      <div v-if="legendRoads.length" class="legend-row">
+        <span v-for="item in legendRoads" :key="item.id ?? item.roadTone">
+          <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+          {{ item.name }}
+        </span>
       </div>
-      <div class="legend-row vehicles">
-        <span v-for="name in MAP_VEHICLES" :key="name" :style="{ color: DEVICE_COLORS[name] }">
-          <VehicleGlyph :name="name" />
-          {{ name }}
+      <div v-if="legendVehicles.length" class="legend-row vehicles">
+        <span v-for="item in legendVehicles" :key="item.id ?? item.vehicleType">
+          <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+          {{ item.name }}
         </span>
       </div>
     </div>

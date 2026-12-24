@@ -1,6 +1,7 @@
 import type {
   ActionFlags,
   AppStatus,
+  LegendShape,
   MetaData,
   OccupyType,
   Role,
@@ -141,6 +142,8 @@ export interface ApplicationDetailVO extends ApplicationSummaryVO {
   statusSentence: string
   ownerId: number
   reason: string
+  /** 占道区域（A/B/C/D 片区 id） */
+  districtId?: number | null
   defaultOccupy: OccupyType
   defaultOccupyText: string
   remark?: string | null
@@ -296,6 +299,14 @@ export interface LiveMapVO {
   fullCount: number
   halfCount: number
   roadCount: number
+  /** 当前地图快照的同步时间（与 /map/site 的 updatedAt 同值），用于检测管理台是否刚更新了地图 */
+  mapUpdatedAt?: string
+}
+
+/** 当前地图快照版本（GET /api/map/version） */
+export interface MapVersionVO {
+  snapshotId: number
+  updatedAt?: string
 }
 
 export interface SiteMapVO {
@@ -354,4 +365,273 @@ export type MetaVO = MetaData
 /** 当前用户最近使用的申请原因（最新在前，最多 5 条） */
 export interface ReasonHistoryVO {
   items: string[]
+}
+
+/* ----------------------- 管理员桌面管理台 ----------------------- */
+
+export interface AdminAccountVO {
+  id: number
+  account: string
+  name: string
+  unit: string
+  unitShort: string
+  phone: string
+  title: string
+  role: string
+  roleLabel: string
+  /** 生效的基础角色（自定义角色按其基础角色运行登录与审批） */
+  baseRole: string
+  enabled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface PermissionVO {
+  code: string
+  module: string
+  moduleName: string
+  name: string
+  description: string
+  sortNo: number
+}
+
+export interface RoleVO {
+  code: string
+  name: string
+  description: string
+  /** 基础角色：决定登录入口与审批口径（内置角色为自身） */
+  baseRole: string
+  baseRoleLabel: string
+  builtin: boolean
+  enabled: boolean
+  sortNo: number
+  permissions: string[]
+}
+
+/** 权限目录树节点类型：端 → 模块（一级页面）→ 页面 / 功能分区 → 权限项 */
+export type PermissionNodeType = 'scope' | 'module' | 'page' | 'permission'
+
+export interface PermissionNodeVO {
+  key: string
+  label: string
+  nodeType: PermissionNodeType
+  /** 所属端：mobile 移动端 / admin 管理端 / other 未归类 */
+  scope: string
+  /** 对应页面路由（多个用顿号分隔） */
+  path?: string
+  description?: string
+  /** 仅权限项叶子节点有值：sys_permission.code */
+  permissionCode?: string
+  children?: PermissionNodeVO[]
+}
+
+export interface PermissionConfigVO {
+  /** 扁平权限项（兼容既有按权限码工作的调用） */
+  permissions: PermissionVO[]
+  /** 权限目录树：按移动端 / 管理端划分，按页面层级逐级组织 */
+  tree: PermissionNodeVO[]
+  roles: RoleVO[]
+}
+
+export interface AccountAuthorizationVO {
+  account: AdminAccountVO
+  rolePermissions: string[]
+  grantedPermissions: string[]
+  effectivePermissions: string[]
+}
+
+export interface ProcessNodeVO {
+  id: number
+  nodeKey: string
+  name: string
+  nodeType: 'SUBMIT' | 'APPROVAL' | 'NOTIFY' | string
+  nodeTypeLabel: string
+  /** 审批前状态（提交节点为提交前状态） */
+  beforeStatus: string
+  beforeStatusLabel: string
+  /** 审批通过后状态（提交节点为提交后状态） */
+  approveStatus: string
+  approveStatusLabel: string
+  /** 驳回后状态 */
+  rejectStatus: string
+  rejectStatusLabel: string
+  roleCode: string
+  roleLabel: string
+  description: string
+  enabled: boolean
+  builtin: boolean
+  sortNo: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface MapSyncRecordVO {
+  id: number
+  systemCode: string
+  status: 'SUCCESS' | 'FAILED' | string
+  statusLabel: string
+  versionId?: number
+  versionName?: string
+  snapshotId?: number
+  operatorName: string
+  message: string
+  durationMs: number
+  startedAt: string
+  finishedAt?: string
+}
+
+export interface AdminMapConfigVO {
+  systemCode: string
+  projectId: string
+  versionId: number
+  apiBase: string
+  cacheSeconds: number
+  failureCooldownSeconds: number
+  totalVersions: number
+  current?: MapSnapshotVO
+  lastSync?: MapSyncRecordVO
+}
+
+export interface AdminMapVersionVO {
+  id: number
+  systemCode: string
+  projectId: string
+  versionId: number
+  versionName?: string
+  versionDesc?: string
+  sourceUpdatedAt?: string
+  fetchedAt?: string
+  viewWidth: number
+  viewHeight: number
+  polygonCount: number
+  lineCount: number
+  pointCount: number
+  roadCount: number
+  current: boolean
+  pictureName?: string
+  pictureBytes?: number
+}
+
+export interface AdminMapSyncResultVO {
+  snapshot?: MapSnapshotVO
+  record: MapSyncRecordVO
+}
+
+/** 片区内的一条道路（名称取 road 表；缺失时前端回退 featureId 展示） */
+export interface DistrictRoadVO {
+  featureId: string
+  name: string
+  area: string
+}
+
+/** 移动端「占道区域」可选项：片区名称 / 地图标识色 / 区域道路范围 */
+export interface MapDistrictVO {
+  id: number
+  name: string
+  color: string
+  roadIds: string[]
+  roadCount: number
+}
+
+/** 片区绑定的片区经理账号摘要 */
+export interface DistrictAccountVO {
+  id: number
+  account: string
+  name: string
+  role: string
+  roleLabel: string
+  baseRole: string
+  enabled: boolean
+}
+
+/** 地图道路划片区：片区信息 + 道路范围 + 绑定账号 */
+export interface RoadDistrictVO {
+  id: number
+  name: string
+  description: string
+  color: string
+  roadIds: string[]
+  roads: DistrictRoadVO[]
+  accountIds: number[]
+  accounts: DistrictAccountVO[]
+  roadCount: number
+  accountCount: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+/** 图例形状可选项（内置项 + 现有图例中使用过的自定义形状） */
+export interface LegendShapeOptionVO {
+  value: LegendShape
+  label: string
+  custom?: boolean
+}
+
+/** 图例管理可选项目录（内置项 + 现有图例中使用过的自定义项） */
+export interface LegendOptionsVO {
+  vehicleTypes: string[]
+  shapes: LegendShapeOptionVO[]
+  colors: string[]
+}
+
+/** 图例配置（管理台列表 / 移动端字典共用） */
+export interface MapLegendVO {
+  id: number
+  legendType: 'VEHICLE' | 'ROAD' | string
+  legendTypeLabel: string
+  name: string
+  color: string
+  shape: LegendShape
+  shapeLabel: string
+  /** 车辆图例绑定的车辆类型（自定义类型也在这里，管理台展示与筛选按它匹配） */
+  vehicleType: string
+  /** 道路图例绑定的道路状态（车辆图例为空串） */
+  roadTone: string
+  roadToneLabel: string
+  description: string
+  sortNo: number
+  enabled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+/** 地图编辑器（工地数字地图管理云平台）免登录会话 */
+export interface MapEditorRoleVO {
+  id: number
+  roleName: string
+  roleId: string
+}
+
+export interface MapEditorUserInfoVO {
+  userId: string
+  userName: string
+  gender: string
+  email: string
+  avatar: string
+  phone: string
+  accountType: string
+  status: number
+  companyId: string
+  organization: string
+  lastLoginTime: string
+  createdAt: string
+  role: MapEditorRoleVO
+  orgId?: number
+}
+
+export interface MapEditorLaunchVO {
+  /** 跳转落地的同源路径，例如 /map-editor/map-locator */
+  entry: string
+  token: string
+  tokenExpiresAt: number
+  userInfo: MapEditorUserInfoVO
+  permissions: string[]
+}
+
+/** 当前用户申请表单历史填写记录（模糊匹配候选项，最新在前） */
+export interface ApplicationFieldHistoryVO {
+  unitShorts: string[]
+  applicantUnits: string[]
+  contacts: string[]
+  phones: string[]
 }

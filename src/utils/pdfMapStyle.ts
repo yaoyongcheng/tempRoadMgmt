@@ -1,4 +1,10 @@
-import { LIVE_DEVICE_LEGEND, type LiveShape } from './liveRoads'
+import type { LiveShape } from './liveRoads'
+import { vehicleLegends } from './mapLegends'
+import {
+  customLegendShapePoints,
+  customLegendShapeVertices,
+  isCustomLegendShape,
+} from './legendShapes'
 import { bubbleParts } from './bubbleText'
 import { bubbleTailGeo } from './bubbleTail'
 import { DEVICE_MARKER_OUTLINE_RATIO } from './roadBand'
@@ -91,6 +97,9 @@ export function deviceShapeSvg(
   if (shape === 'star') {
     return `<polygon points="${starPoints(cx, cy, r, r * 0.426)}" ${fill}${stroke}/>`
   }
+  if (isCustomLegendShape(shape)) {
+    return `<polygon points="${customLegendShapePoints(shape, cx, cy, r)}" ${fill}${stroke}/>`
+  }
   if (shape === 'target') {
     return (
       `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(2)}" ${fill}${stroke}/>` +
@@ -181,6 +190,8 @@ export interface PinCalloutPaint extends PinCalloutRect {
   markerColor: string
   title: string
   subtitle: string
+  /** 气泡框描边色：不传沿用统一蓝色；总图劳务视角按单据状态传入（待审批橙 / 预审批蓝 / 已审批绿） */
+  borderColor?: string
   ui?: number
   /** 引线端点（与 box 同一坐标系）：页面 .pin-links 同款黑色圆头细线 */
   leader?: { x1: number; y1: number; x2: number; y2: number } | null
@@ -198,6 +209,8 @@ export interface PinCalloutPaint extends PinCalloutRect {
 export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutPaint): void {
   const ui = args.ui ?? 1
   const c = PIN_BUBBLE_CSS
+  // 默认统一蓝色外框；总图劳务视角按单据审批状态传入对应状态色（与页面气泡框同口径）
+  const borderColor = args.borderColor || c.borderColor
   const border = c.border * ui
   const radius = c.radius * ui
   const lineH = c.lineHeight * ui
@@ -258,7 +271,7 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
     ctx.fillStyle = c.bg
     ctx.fill(outline)
     ctx.restore()
-    ctx.strokeStyle = c.borderColor
+    ctx.strokeStyle = borderColor
     ctx.lineWidth = c.border
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
@@ -278,7 +291,7 @@ export function paintPinCallout(ctx: CanvasRenderingContext2D, args: PinCalloutP
     ctx.restore()
 
     ctx.save()
-    ctx.strokeStyle = c.borderColor
+    ctx.strokeStyle = borderColor
     ctx.lineWidth = border
     roundRectPath(ctx, args.x, args.y, args.w, args.h, radius)
     ctx.stroke()
@@ -337,6 +350,17 @@ export function paintDeviceGlyph(
       [8, 1.4], [9.7, 5.65], [14.28, 5.96], [10.76, 8.9], [11.88, 13.34],
       [8, 10.9], [4.12, 13.34], [5.24, 8.9], [1.72, 5.96], [6.3, 5.65],
     ])
+  } else if (isCustomLegendShape(shape)) {
+    const vertices = customLegendShapeVertices(shape, 8, 8, 6.4)
+    if (vertices) {
+      ctx.beginPath()
+      vertices.forEach(([px, py], index) => {
+        if (index === 0) ctx.moveTo(X(px), Y(py))
+        else ctx.lineTo(X(px), Y(py))
+      })
+      ctx.closePath()
+      ctx.fill()
+    }
   } else if (shape === 'target') {
     ctx.beginPath(); ctx.arc(cx, cy, 5.4 * s, 0, Math.PI * 2); ctx.fill()
     ctx.fillStyle = '#fff'
@@ -367,7 +391,7 @@ export interface DeviceLegendLayout {
   gapColumn: number
 }
 
-/** 六类车型图例的排布（与页面 .device-legend 同序、同形、同色） */
+/** 车辆图例排布：读取 /api/meta 启用配置，与页面 .device-legend 同序、同形、同色 */
 export function layoutDeviceLegend(
   ctx: CanvasRenderingContext2D,
   ui = 1,
@@ -380,8 +404,9 @@ export function layoutDeviceLegend(
   ctx.save()
   ctx.font = `500 ${font}px ${PDF_FONT}`
   const items: DeviceLegendItemLayout[] = []
+  const legends = vehicleLegends()
   let cursor = 0
-  LIVE_DEVICE_LEGEND.forEach((item, index) => {
+  legends.forEach((item, index) => {
     const textW = ctx.measureText(item.name).width
     items.push({
       name: item.name,
@@ -391,7 +416,7 @@ export function layoutDeviceLegend(
       textX: cursor + glyph + gapGlyphText,
       textW,
     })
-    cursor += glyph + gapGlyphText + textW + (index < LIVE_DEVICE_LEGEND.length - 1 ? gapColumn : 0)
+    cursor += glyph + gapGlyphText + textW + (index < legends.length - 1 ? gapColumn : 0)
   })
   ctx.restore()
   return { items, width: cursor, glyph, font, gapGlyphText, gapColumn }
@@ -427,6 +452,7 @@ export function paintDeviceLegendPill(
   ui: number,
   maxWidth?: number,
 ): void {
+  if (!vehicleLegends().length) return
   const layout = layoutDeviceLegend(ctx, ui)
   const padX = 8 * ui
   let pillW = layout.width + padX * 2

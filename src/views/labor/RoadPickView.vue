@@ -12,6 +12,7 @@ import { emptyLaborForm, makeSegment, newRoadStop, stopIssue, withStopSummary } 
 import { roadLengthM } from '@/utils/format'
 import { occupyRoadColor, roadPaletteColor, stopTitle } from '@/utils/occupyView'
 import { liveDeviceOf } from '@/utils/liveRoads'
+import { vehicleLegends } from '@/utils/mapLegends'
 import { isStandalone } from '@/utils/standalone'
 import {
   defaultOpenStop,
@@ -68,13 +69,16 @@ const managerAppId = computed(() => String(route.params.id || ''))
 const PAST_ALLOWED = new Date(0)
 
 const editingId = computed(() => (managerMode.value ? undefined : occupy.draft?.editingId))
+const fallbackForm = (): FormValue =>
+  emptyLaborForm(auth.profile, new Date(), { blankIdentity: auth.isGeneralSubcontractor })
+
 const form = computed<FormValue>(() => {
   if (managerMode.value) {
     const pick = occupy.pickDraft
     if (pick && pick.appId === managerAppId.value) return pick.form
-    return emptyLaborForm(auth.profile)
+    return fallbackForm()
   }
-  return occupy.draft?.form ?? emptyLaborForm(auth.profile)
+  return occupy.draft?.form ?? fallbackForm()
 })
 const back = computed(() => {
   if (managerMode.value) return occupy.pickDraft?.back ?? `/manager/edit/${managerAppId.value}`
@@ -207,7 +211,19 @@ function fitOpenToAddButton(): void {
   setOpenHeight(Math.ceil(offsetInPanel + buttonBottom + 12))
 }
 
+/** 车辆类型下拉：以字典最新列表为准；当前行的值若不在列表里（历史单据旧类型）也保留，避免编辑时显示空白 */
+function vehicleTypeOptions(current?: string): string[] {
+  const list = meta.data.vehicleTypes
+  const value = String(current ?? '').trim()
+  if (!value || list.includes(value)) return list
+  return [...list, value]
+}
+
 onMounted(async () => {
+  // 管理台新增车辆类型（图例配置）后，重新进入本页即拉取最新字典，无需重启或重新登录
+  void meta.load(true)
+  // 占道区域道路范围（直接深链进入选段页时 store 可能尚未加载）
+  void map.loadDistricts()
   await nextTick()
   fitOpenToAddButton()
   // 字体 / 底图异步就绪后高度可能再变一点，再校一次（只保证按钮不被裁）
@@ -259,6 +275,22 @@ watch(
 )
 
 const segmentIds = computed(() => form.value.segments.map((seg) => seg.featureId))
+
+/* ------------------------------ 占道区域限制 ------------------------------ */
+
+/** 新建申请页选中的占道区域（管理端编辑历史单据 / 旧草稿没有时为空，此时不限制道路） */
+const selectedDistrict = computed(
+  () => map.districts.find((item) => item.id === form.value.districtId) ?? null,
+)
+const allowedRoadIds = computed<Set<string> | null>(() =>
+  selectedDistrict.value ? new Set(selectedDistrict.value.roadIds) : null,
+)
+/** 区域外道路（置灰显示）：边界道路同时属于两个区域，在任一所属区域下都是可选的 */
+const mutedRoadIds = computed(() => {
+  const allowed = allowedRoadIds.value
+  if (!allowed) return []
+  return map.roads.filter((road) => !allowed.has(road.id)).map((road) => road.id)
+})
 
 /** Tab 栏上的按钮总数：每条已选路段一个，等新位置时再多一个占位 */
 const tabCount = computed(() => form.value.segments.length + (pending.value ? 1 : 0))
@@ -606,10 +638,8 @@ const pointBubbles = computed(() =>
   ),
 )
 
-/** 图例：六类车型各用自己的形状与颜色（□ 汽车吊 / ○ 天泵 / ◇ 随车吊 / △ 地泵 / ☆ 登高车 / ◎ 其他） */
-const vehicleLegend = computed(() =>
-  meta.data.vehicleTypes.map((name) => ({ name, ...liveDeviceOf(name) })),
-)
+/** 图例：读取 /api/meta 启用中的车辆图例配置（名称 / 形状 / 颜色），未配置时使用内置兜底 */
+const vehicleLegend = computed(() => vehicleLegends())
 
 /**
  * 占道信息汇总：只列已经有车辆的路段，每台车一行
@@ -665,6 +695,11 @@ function selectPending(): void {
 function addRoad(id: string): void {
   const feature = map.feature(id)
   if (!feature || feature.type !== 'ROAD') return
+  // 选了占道区域后，只允许选择该区域范围内的道路；交界道路在所属区域内可选
+  if (selectedDistrict.value && allowedRoadIds.value && !allowedRoadIds.value.has(id)) {
+    ui.toast(`「${feature.name || id}」不在占道区域「${selectedDistrict.value.name}」内，不可选择`)
+    return
+  }
   const existing = form.value.segments.find((seg) => seg.featureId === id)
   if (existing) {
     activeId.value = id
@@ -805,6 +840,13 @@ function confirm(): void {
     ui.toast('请在地图上选择要占的道路')
     return
   }
+  if (selectedDistrict.value && allowedRoadIds.value) {
+    const outside = form.value.segments.filter((seg) => !allowedRoadIds.value?.has(seg.featureId))
+    if (outside.length) {
+      ui.toast(`有 ${outside.length} 条道路不在占道区域「${selectedDistrict.value.name}」内，请先移除`)
+      return
+    }
+  }
   const issue = stopIssue(form.value)
   if (issue) {
     ui.toast(issue.message)
@@ -855,6 +897,7 @@ function leaveToBack(): void {
           ref="mapRef"
           :selected-ids="form.segments.map((seg) => seg.featureId)"
           :primary-ids="viewingIds"
+          :muted-ids="mutedRoadIds"
           :slices="slices"
           :markers="markers"
           :point-bubbles="pointBubbles"
@@ -874,7 +917,7 @@ function leaveToBack(): void {
           class="vehicle-legend map-legend device-legend"
           :style="sheetMapInset ? { bottom: sheetMapInset + 8 + 'px' } : undefined"
         >
-          <span v-for="item in vehicleLegend" :key="item.name">
+          <span v-for="item in vehicleLegend" :key="item.id ?? item.vehicleType">
             <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
             {{ item.name }}
           </span>
@@ -904,6 +947,12 @@ function leaveToBack(): void {
           <i aria-hidden="true" />
           <b>占道信息</b>
           <em>{{ panelStop === 'peek' ? '上拉查看' : '下滑收起' }}</em>
+        </div>
+
+        <div v-if="selectedDistrict" class="pick-district-bar" :style="{ '--district-color': selectedDistrict.color }">
+          <i aria-hidden="true"></i>
+          <span>占道区域：<b>{{ selectedDistrict.name }}</b></span>
+          <em>仅可选 {{ selectedDistrict.name }} 内道路（交界道路共用）</em>
         </div>
 
         <div v-if="tabBar" ref="tabBarEl" class="location-pin">
@@ -965,7 +1014,7 @@ function leaveToBack(): void {
                     })
                   "
                 >
-                  <option v-for="name in meta.data.vehicleTypes" :key="name">{{ name }}</option>
+                  <option v-for="name in vehicleTypeOptions(stop.type)" :key="name">{{ name }}</option>
                 </select>
                 <CountStepper
                   :model-value="stop.count"

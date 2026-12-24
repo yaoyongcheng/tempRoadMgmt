@@ -1,13 +1,14 @@
-import { ROAD_HEX } from '@/types'
 import { jpegToPdf, deliverPdf } from './exportApplyPdf'
 import { pointAlong } from './geometry'
 import { DEVICE_MARKER_OUTLINE_RATIO, DEVICE_MARKER_SCALE } from './roadBand'
+import { roadLegends } from './mapLegends'
 import { layoutBubbles, type BubbleBounds, type BubbleRect, type BubbleSpec } from './bubbleLayout'
 import type { LiveShape } from './liveRoads'
 import {
   deviceShapeSvg,
   layoutDeviceLegend,
   measurePinBubble,
+  paintDeviceGlyph,
   paintDeviceLegendItems,
   paintPinCallout,
   PDF_FONT,
@@ -21,7 +22,7 @@ import {
  * 与页面看到的着色、气泡、点位形状是同一份数据与同一套样式：
  *   - 路段只给 full / half / conflict 上色（不占道的路保留底图原本绿色）；
  *   - 点位按车型画 □ ○ ◇ △ ☆ ◎ 并用车型图例色；
- *   - 气泡沿用页面 .pin-bubble 样式（蓝色外框与平滑尾角轮廓、白底、黑色文字、标题 400/700、副标题 700）；
+ *   - 气泡沿用页面 .pin-bubble 样式（外框默认蓝色、劳务视角按审批状态着色，平滑尾角轮廓、白底、黑色文字、标题 400/700、副标题 700）；
  *   - 图例跟随当前筛选档：全部占道 / 冲突占道为六类车型，仅显示道路为全幅 / 半幅 / 不占道。
  */
 
@@ -50,6 +51,8 @@ export interface OverviewNote {
   id: string
   title: string
   subtitle: string
+  /** 气泡框描边色：劳务视角按单据审批状态传入；不传沿用统一蓝色 */
+  borderColor?: string
 }
 
 export type OverviewLegendMode = 'device' | 'roads'
@@ -318,6 +321,7 @@ function paintCallouts(
       markerColor: marker.color,
       title: note.title,
       subtitle: note.subtitle,
+      borderColor: note.borderColor,
       ui,
       leader: box.leader,
     })
@@ -343,32 +347,28 @@ function drawLegend(
     paintDeviceLegendItems(ctx, layout, x + (w - layout.width) / 2, midY)
     return
   }
-  // 与页面「仅显示道路」图例一致：全幅 / 半幅 / 不占道（不含占道冲突），圆点色标
-  const items = [
-    { color: ROAD_HEX.full, label: '全幅' },
-    { color: ROAD_HEX.half, label: '半幅' },
-    { color: ROAD_HEX.free, label: '不占道' },
-  ]
+  // 与页面「仅显示道路」图例一致：读取启用配置中的道路图例（不含占道冲突）
+  const items = roadLegends(false)
+  if (!items.length) return
+  const glyph = 12 * ui
   const font = 12 * ui
-  const dot = 10 * ui
-  const gap = 4 * ui
-  const column = 22 * ui
+  const gapGlyphText = 4 * ui
+  const gapColumn = 18 * ui
   ctx.save()
   ctx.font = `500 ${font}px ${FONT}`
-  const widths = items.map((item) => ctx.measureText(item.label).width)
-  const total = items.reduce((sum, _item, index) => sum + dot + gap + widths[index], 0) + column * (items.length - 1)
+  const widths = items.map((item) => ctx.measureText(item.name).width)
+  const total =
+    items.reduce((sum, _item, index) => sum + glyph + gapGlyphText + widths[index], 0) +
+    gapColumn * (items.length - 1)
   let cursor = x + (w - total) / 2
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#1c2430'
   items.forEach((item, index) => {
-    ctx.fillStyle = item.color
-    ctx.beginPath()
-    ctx.arc(cursor + dot / 2, midY, dot / 2, 0, Math.PI * 2)
-    ctx.fill()
+    paintDeviceGlyph(ctx, item.shape, item.color, cursor + glyph / 2, midY, glyph)
     ctx.fillStyle = '#1c2430'
-    ctx.fillText(item.label, cursor + dot + gap, midY)
-    cursor += dot + gap + widths[index] + column
+    ctx.font = `500 ${font}px ${FONT}`
+    ctx.fillText(item.name, cursor + glyph + gapGlyphText, midY)
+    cursor += glyph + gapGlyphText + widths[index] + gapColumn
   })
   ctx.restore()
 }

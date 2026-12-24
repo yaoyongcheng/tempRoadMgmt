@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { OccupyType, RoadTone } from '@/types'
-import { ROAD_HEX } from '@/types'
+import type { AppStatus, OccupyType, RoadTone } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
+import { onMapUpdated } from '@/utils/mapSync'
 import { useMetaStore } from '@/stores/meta'
 import { useOccupyStore } from '@/stores/occupy'
 import { useOverviewViewStore, type ShiftId } from '@/stores/overviewView'
@@ -26,7 +26,8 @@ import {
   toISODate,
 } from '@/utils/time'
 import { bubbleHeadline, stopTitle } from '@/utils/occupyView'
-import { LIVE_DEVICE_LEGEND, liveDeviceOf, type LiveShape } from '@/utils/liveRoads'
+import { liveDeviceOf, type LiveShape } from '@/utils/liveRoads'
+import { roadLegends, resolveRoadColor, vehicleLegends } from '@/utils/mapLegends'
 import { occupyWidthText, unitAlias } from '@/utils/format'
 import { exportOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
 import { roadBandWidth } from '@/utils/roadBand'
@@ -74,10 +75,33 @@ const auth = useAuthStore()
 /**
  * 片区经理与场保部同权「看」总图，但写操作仍属场保部：
  * 一键审批后端是 requireRole(MANAGER)，改单页也按 scope=map 收口。
+ * 劳务分包（含通用分包）只读查看总图，不允许任何写操作。
  */
 const canEdit = computed(() => auth.isManager)
+/** 劳务视角（非审批角色）：总图显示待审批 / 预审批 / 已审批全部单据 */
+const isLaborView = computed(() => auth.role === 'LABOR')
+/** 气泡框状态色：仅劳务视角启用，审批角色的总图保持原有统一蓝色描边不变 */
+const STATUS_BUBBLE_COLORS: Record<AppStatus, string> = {
+  DRAFT: '#3B7CFF',
+  PENDING: '#F59E0B',
+  SITE_PENDING: '#3B7CFF',
+  APPROVED: '#16A34A',
+  REJECTED: '#6B7785',
+}
+const STATUS_BUBBLE_LEGEND: { status: AppStatus; label: string; color: string }[] = [
+  { status: 'PENDING', label: '待审批', color: STATUS_BUBBLE_COLORS.PENDING },
+  { status: 'SITE_PENDING', label: '预审批', color: STATUS_BUBBLE_COLORS.SITE_PENDING },
+  { status: 'APPROVED', label: '已审批', color: STATUS_BUBBLE_COLORS.APPROVED },
+]
+function bubbleBorderColor(status: AppStatus | undefined): string | undefined {
+  if (!isLaborView.value || !status) return undefined
+  return STATUS_BUBBLE_COLORS[status]
+}
 const map = useMapStore()
 const meta = useMetaStore()
+/** 图例栏：与 /api/meta 启用配置同步（车辆图例 / 道路图例） */
+const deviceLegends = computed(() => vehicleLegends())
+const roadLegendItems = computed(() => roadLegends(false))
 const occupy = useOccupyStore()
 const ui = useUiStore()
 const router = useRouter()
@@ -227,6 +251,7 @@ function scheduleSave(): void {
 watch([cycle, focus, shift], scheduleSave)
 
 onBeforeUnmount(() => {
+  stopMapUpdated?.()
   clearTimeout(saveTimer)
   if (detailTimer) {
     clearTimeout(detailTimer)
@@ -438,6 +463,8 @@ interface MapPointItem {
   shape: LiveShape
   title: string
   subtitle: string
+  /** 气泡框描边色：劳务视角按单据状态区分；审批角色不传，保持统一蓝色 */
+  borderColor?: string
 }
 
 /**
@@ -480,6 +507,7 @@ function collectMapPoints(entries: ScopedRoad[]): MapPointItem[] {
               : '路段占道',
           ),
           subtitle: compactBubbleRange(start, end, cycle.value),
+          borderColor: bubbleBorderColor(item.status),
         })
         continue
       }
@@ -498,6 +526,7 @@ function collectMapPoints(entries: ScopedRoad[]): MapPointItem[] {
           // 两行紧凑文案：第一行 单位别名·车型·N辆·幅别，第二行 占道时段（统一 M/D HH:mm–HH:mm）
           title: bubbleHeadline(unitAlias(item), stopTitle(stop)),
           subtitle: compactBubbleRange(stop.startTime, stop.endTime, cycle.value),
+          borderColor: bubbleBorderColor(item.status),
         })
       })
     }
@@ -548,6 +577,7 @@ const bubbleList = computed(() =>
     color: point.color,
     title: point.title,
     subtitle: point.subtitle,
+    borderColor: point.borderColor,
   })),
 )
 
@@ -575,6 +605,7 @@ async function loadOverview(): Promise<void> {
       date: cycle.value,
       startTime: SHIFT_START,
       endTime: SHIFT_END,
+      // 冲突着色对所有角色开启：劳务分包查看总图时「冲突占道」档也能正常筛出冲突路段
       showConflict: true,
     })
     if (seq !== requestSeq) return
@@ -595,6 +626,12 @@ watch(cycle, () => {
   void loadOverview()
 }, { immediate: true })
 
+// 管理台更新地图后（移动端版本探测到快照变化）自动重载总图首屏数据，保持与新底图一致
+let stopMapUpdated: (() => void) | null = null
+onMounted(() => {
+  stopMapUpdated = onMapUpdated(() => void loadOverview())
+})
+
 /**
  * 气泡框 → 审批详情：场保与片区经理都进同一个详情页（气泡、汇总、审批记录与列表入口一致），
  * 不再直接跳改单页。场保的详情页里多一个「编辑本单」入口（详情页按 actions.canEdit 显示），
@@ -603,7 +640,9 @@ watch(cycle, () => {
 function onBubbleClick(bubbleId: string): void {
   const appId = bubbleApp.value.get(bubbleId)
   if (!appId) return
-  router.push({ path: `/manager/app/${appId}`, query: { from: 'map' } })
+  // 审批角色进审批详情（场保有编辑入口、片区经理只读）；劳务分包进劳务详情只读（禁止编辑）
+  const path = auth.isApprover ? `/manager/app/${appId}` : `/labor/app/${appId}`
+  router.push({ path, query: { from: 'map' } })
 }
 
 function pickCycle(value: string): void {
@@ -805,6 +844,8 @@ async function exportPdf(): Promise<void> {
       id: point.id,
       title: point.title,
       subtitle: point.subtitle,
+      // 劳务视角导出件同样用气泡框颜色标识待审批 / 预审批 / 已审批，与页面一致
+      borderColor: point.borderColor,
     }))
     // 只给该班次有占道的路段上色（full / half；冲突路段同「全部占道」按全 / 半幅着色），
     // tone 为 free 的路段不叠加颜色，保留底图原本的绿色。与历史详情一致：整条占道路段着色。
@@ -817,7 +858,7 @@ async function exportPdf(): Promise<void> {
           id: feature.id,
           points: feature.geometry.points,
           lengthM: feature.geometry.lengthM ?? 0,
-          color: ROAD_HEX[tone],
+          color: resolveRoadColor(tone),
           band: roadBandWidth(feature.props?.width),
         },
       ]
@@ -937,6 +978,22 @@ function monthDayText(iso: string): string {
             {{ item.label }}
           </button>
         </div>
+        <!-- 劳务视角：气泡框颜色对应单据状态（审批角色不显示本栏，保持原有总图不变） -->
+        <div
+          v-if="isLaborView"
+          class="overview-status-legend"
+          role="group"
+          aria-label="气泡状态颜色"
+        >
+          <span class="overview-status-label">气泡状态</span>
+          <span
+            v-for="item in STATUS_BUBBLE_LEGEND"
+            :key="item.status"
+            class="overview-status-item"
+          >
+            <i aria-hidden="true" :style="{ borderColor: item.color }"></i>{{ item.label }}
+          </span>
+        </div>
         <p v-if="loadError" class="hint warn">
           {{ loadError }}
           <button type="button" class="text-btn linkish" @click="loadOverview">重新加载</button>
@@ -958,14 +1015,23 @@ function monthDayText(iso: string): string {
           @view-change="onViewChange"
         />
 
-        <!-- 仅显示道路：全幅 / 半幅 / 不占道（冲突路段也按全/半幅着色，因此不单列冲突色）；其余档位显示六类车型图例，与实时地图「全部占道」一致 -->
-        <div v-if="focus === 'roads'" ref="legendEl" class="vehicle-legend map-legend live-legend">
-          <span><i :style="{ background: ROAD_HEX.full }" />全幅</span>
-          <span><i :style="{ background: ROAD_HEX.half }" />半幅</span>
-          <span><i :style="{ background: ROAD_HEX.free }" />不占道</span>
+        <!-- 仅显示道路：全幅 / 半幅 / 不占道（冲突路段也按全/半幅着色，因此不单列冲突色）；其余档位显示车辆图例，均读取管理台启用配置 -->
+        <div
+          v-if="focus === 'roads' && roadLegendItems.length"
+          ref="legendEl"
+          class="vehicle-legend map-legend live-legend"
+        >
+          <span v-for="item in roadLegendItems" :key="item.id ?? item.roadTone">
+            <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
+            {{ item.name }}
+          </span>
         </div>
-        <div v-else ref="legendEl" class="vehicle-legend map-legend live-legend device-legend">
-          <span v-for="item in LIVE_DEVICE_LEGEND" :key="item.name">
+        <div
+          v-else-if="focus !== 'roads' && deviceLegends.length"
+          ref="legendEl"
+          class="vehicle-legend map-legend live-legend device-legend"
+        >
+          <span v-for="item in deviceLegends" :key="item.id ?? item.vehicleType">
             <DeviceShapeGlyph :shape="item.shape" :color="item.color" />
             {{ item.name }}
           </span>

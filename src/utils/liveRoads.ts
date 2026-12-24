@@ -1,7 +1,7 @@
 import type { LiveMapVO, LivePointVO } from '@/api/vo'
-import type { RoadTone } from '@/types'
-import { DEVICE_COLORS } from '@/types'
+import type { LegendShape, RoadTone } from '@/types'
 import { occupyWidthText } from './format'
+import { DEFAULT_MAP_LEGENDS, resolveVehicleLegend } from './mapLegends'
 import { bubbleHeadline } from './occupyView'
 import { parseDateTime, shiftRangeText, toMinutes } from './time'
 
@@ -13,29 +13,24 @@ import { parseDateTime, shiftRangeText, toMinutes } from './time'
  * 这里只负责取色与文案口径，和详情页 / PDF 的气泡保持一致。
  */
 
-/** 无车辆的路段占道（申请了占道但没登记车辆）的默认点位色 */
-const ROAD_ONLY_COLOR = '#6B7785'
-
 /** 「全部占道」图例 / 点位的形状（□ ○ ◇ △ ☆ ◎） */
-export type LiveShape = 'square' | 'circle' | 'diamond' | 'triangle' | 'star' | 'target'
+export type LiveShape = LegendShape
 
-/** 实时地图「全部占道」的六类设备图例：形状 + 各自颜色（顺序固定） */
-export const LIVE_DEVICE_LEGEND: { name: string; shape: LiveShape; color: string }[] = [
-  { name: '汽车吊', shape: 'square', color: DEVICE_COLORS['汽车吊'] },
-  { name: '天泵', shape: 'circle', color: DEVICE_COLORS['天泵'] },
-  { name: '随车吊', shape: 'diamond', color: DEVICE_COLORS['随车吊'] },
-  { name: '地泵', shape: 'triangle', color: DEVICE_COLORS['地泵'] },
-  { name: '登高车', shape: 'star', color: DEVICE_COLORS['登高车'] },
-  { name: '其他', shape: 'target', color: DEVICE_COLORS['其他'] || ROAD_ONLY_COLOR },
-]
+/** 内置默认六类设备图例（仅作为静态回退导出；页面图例栏改用 mapLegends.vehicleLegends() 动态读取） */
+export const LIVE_DEVICE_LEGEND: { name: string; shape: LiveShape; color: string }[] =
+  DEFAULT_MAP_LEGENDS.filter((item) => item.legendType === 'VEHICLE').map((item) => ({
+    name: item.name,
+    shape: item.shape,
+    color: item.color,
+  }))
 
 /**
- * 车型归到六类图例之一：表里没有的（如历史「混凝土泵车」、未登记车型）统一算「其他」，
- * 保证地图点位、气泡与图例颜色 / 形状完全一致。
+ * 车型归到启用中的图例样式：表里没有的（如历史「混凝土泵车」、未登记车型）按「其他」兜底，
+ * 管理台调整图例颜色 / 形状后，地图点位、气泡与图例颜色 / 形状自动保持一致。
  */
 export function liveDeviceOf(vehicleType?: string): { shape: LiveShape; color: string } {
-  const hit = LIVE_DEVICE_LEGEND.find((item) => item.name === vehicleType)
-  return hit ?? LIVE_DEVICE_LEGEND[LIVE_DEVICE_LEGEND.length - 1]
+  const resolved = resolveVehicleLegend(vehicleType)
+  return { shape: resolved.shape, color: resolved.color }
 }
 
 export interface LiveMarker {
