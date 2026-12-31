@@ -14,6 +14,7 @@ import type {
   OverviewBundleVO,
   OverviewVO,
   PageResult,
+  ProjectListVO,
   ApplicationFieldHistoryVO,
   ReasonHistoryVO,
   SiteMapVO,
@@ -23,11 +24,17 @@ import type {
 
 /** 逐条对应 docs/03-接口文档.md，页面与 store 只调用这里 */
 
+// ---------------- 项目配置 ----------------
+/** 启用中的项目清单（公开接口，登录页也用于展示当前项目名称与可切换项目） */
+export function fetchProjects(): Promise<ProjectListVO> {
+  return request<ProjectListVO>('/projects', { auth: false })
+}
+
 // ---------------- 认证 ----------------
-export function login(account: string, password: string, role: Role): Promise<LoginVO> {
+export function login(account: string, password: string, role: Role, projectCode = ''): Promise<LoginVO> {
   return request<LoginVO>('/auth/login', {
     method: 'POST',
-    body: { account, password, role },
+    body: { account, password, role, projectCode },
     auth: false,
   })
 }

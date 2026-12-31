@@ -9,10 +9,12 @@ import {
   listAdminAccounts,
   listAdminDistricts,
   removeAdminDistrictAccount,
+  splitAdminDistrictRoad,
   updateAdminDistrict,
 } from '@/api/admin'
 import type { AdminAccountVO, DistrictAccountVO, RoadDistrictVO } from '@/api/vo'
 import { adminErrorText, displayAdminTime } from '@/utils/adminFormat'
+import { pointAlong, polylineLength, ratioAtPoint } from '@/utils/geometry'
 import AdminConfirmDialog from '@/components/admin/AdminConfirmDialog.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -43,6 +45,8 @@ const COLOR_PRESETS = [
 /**
  * A/B/C/D 四个区域的边界（项目地图坐标系，与截图线框 / 项目地图道路数据对齐）。
  * 用于管理台在地图上直观区分四个区域；颜色优先取对应片区在划片区管理里维护的颜色。
+ * 后端已为 A/B/C/D 片区下发 regionPoints（地图更新后按该边界重算片区道路），
+ * 这里的线框仅在后端未返回边界时兜底展示。
  */
 const REGION_SHAPES: Record<
   string,
@@ -67,7 +71,7 @@ const REGION_SHAPES: Record<
   C: {
     points: [
       [154, 14], [243, 14], [247, 8], [259, -2], [266, 4], [261, 10],
-      [253, 17], [250, 34], [250, 252], [196, 252], [196, 143], [154, 143],
+      [253, 17], [250, 34], [250, 252], [251, 293], [196, 293], [196, 143], [154, 143],
     ],
     labelX: 228,
     labelY: 92,
@@ -95,6 +99,7 @@ interface EffectiveDistrict {
   name: string
   color: string
   roadIds: string[]
+  regionPoints?: [number, number][]
 }
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
 
@@ -240,6 +245,7 @@ const effectiveDistricts = computed<EffectiveDistrict[]>(() => {
       name: active ? editor.name.trim() || district.name : district.name,
       color: active ? editor.color : district.color,
       roadIds: active ? [...editor.roadIds] : [...district.roadIds],
+      regionPoints: district.regionPoints,
     }
   })
   if (editing.value && editor.id === null) {
@@ -333,7 +339,7 @@ const roadBadges = computed(() => {
   return badges
 })
 
-/** A/B/C/D 四个区域的边界叠加层（颜色跟随片区维护颜色；未配置时用默认标识色） */
+/** A/B/C/D 片区边界叠加层：优先使用片区维护的边界多边形（地图更新后道路按它重算）；未配置时用内置线框兜底 */
 const regionOverlays = computed(() => {
   const defaults: Record<string, string> = {
     A: '#1f2937',
@@ -341,17 +347,37 @@ const regionOverlays = computed(() => {
     C: '#e11d48',
     D: '#f59e0b',
   }
-  return Object.entries(REGION_SHAPES).map(([key, shape]) => {
+  const overlays: {
+    id: string
+    label: string
+    color: string
+    points: [number, number][]
+    labelX: number
+    labelY: number
+  }[] = []
+  const covered = new Set<string>()
+  for (const district of effectiveDistricts.value) {
+    const points = district.regionPoints
+    if (!points || points.length < 3) continue
+    const key = districtLetter(district.name)
+    covered.add(key)
+    const labelX = points.reduce((sum, point) => sum + point[0], 0) / points.length
+    const labelY = points.reduce((sum, point) => sum + point[1], 0) / points.length
+    overlays.push({ id: key, label: key, color: district.color, points, labelX, labelY })
+  }
+  for (const [key, shape] of Object.entries(REGION_SHAPES)) {
+    if (covered.has(key)) continue
     const district = effectiveDistricts.value.find((item) => districtLetter(item.name) === key)
-    return {
+    overlays.push({
       id: key,
       label: key,
       color: district?.color ?? defaults[key] ?? '#3b7cff',
       points: shape.points,
       labelX: shape.labelX,
       labelY: shape.labelY,
-    }
-  })
+    })
+  }
+  return overlays
 })
 
 const mapLegend = computed(() => {
@@ -405,6 +431,7 @@ function startCreate(): void {
     return
   }
   formError.value = ''
+  splitMode.value = null
   Object.assign(editor, {
     id: null,
     name: '',
@@ -424,6 +451,7 @@ function startEdit(district: RoadDistrictVO): void {
   }
   selectedId.value = district.id
   formError.value = ''
+  splitMode.value = null
   Object.assign(editor, {
     id: district.id,
     name: district.name,
@@ -439,6 +467,7 @@ function cancelEdit(): void {
   if (saving.value) return
   editing.value = false
   formError.value = ''
+  splitMode.value = null
 }
 
 const editorAccountOptions = computed(() => {
@@ -493,6 +522,10 @@ function validateEditor(): string {
 
 async function saveEditor(): Promise<void> {
   if (!editing.value || saving.value) return
+  if (splitMode.value) {
+    ui.toast('请先完成或取消当前道路的分段截取')
+    return
+  }
   formError.value = validateEditor()
   if (formError.value) return
   saving.value = true
@@ -530,7 +563,7 @@ function selectDistrict(id: number): void {
   bindingAccountId.value = ''
 }
 
-function onRoadClick(id: string): void {
+function onRoadClick(id: string, point?: { x: number; y: number }): void {
   if (!editing.value) {
     const owners = roadMemberships.value.get(id) ?? []
     if (owners.length === 1) {
@@ -544,13 +577,177 @@ function onRoadClick(id: string): void {
     }
     return
   }
+  if (splitMode.value) {
+    if (splitMode.value.roadId !== id) {
+      ui.toast('请先完成或取消当前道路的分段截取')
+      return
+    }
+    // 点击待分段道路：把断点直接移到点击位置（与拖动断点等效）
+    if (point) moveSplitPoint(id, point)
+    return
+  }
   const index = editor.roadIds.indexOf(id)
   if (index >= 0) {
     editor.roadIds.splice(index, 1)
     return
   }
-  // 交界道路允许同时归属多个片区：不再拦截已被其他片区选中的道路
+  // 已归属其它片区：进入分段截取模式（拖动断点选择一段划入，或整段共用）；
+  // 交界处的道路允许同时归属多个片区，不会把原片区挤掉。
+  const currentId = editor.id ?? -1
+  const others = (roadMemberships.value.get(id) ?? []).filter((item) => item.id !== currentId)
+  if (others.length > 0) {
+    startSplit(id, others, point)
+    return
+  }
   editor.roadIds.push(id)
+}
+
+/* ------------------------------ 分段截取模式 ------------------------------ */
+
+const SPLIT_BEFORE_COLOR = '#2563eb'
+const SPLIT_AFTER_COLOR = '#f97316'
+/** 分段后每一段的最短长度（米），避免断点拖到端点产生退化段 */
+const SPLIT_MIN_PIECE_M = 1
+
+interface SplitModeState {
+  roadId: string
+  roadName: string
+  /** 当前归属的其它片区名称 */
+  ownerNames: string[]
+  /** 断点沿道路的长度比例（0~1，对应 map.roads 几何） */
+  ratio: number
+  /** 道路真实长度（米） */
+  totalLengthM: number
+}
+
+const splitMode = ref<SplitModeState | null>(null)
+const splitBusy = ref(false)
+
+function roadLengthMeters(featureId: string): number {
+  const feature = map.roads.find((item) => item.id === featureId)
+  if (!feature || feature.geometry.kind !== 'polyline') return 0
+  const geometry = feature.geometry as { points: [number, number][]; lengthM?: number }
+  if (typeof geometry.lengthM === 'number' && geometry.lengthM > 0) return geometry.lengthM
+  return polylineLength(geometry.points)
+}
+
+function clampSplitRatio(ratio: number, totalLengthM: number): number {
+  const safeTotal = Math.max(totalLengthM, SPLIT_MIN_PIECE_M * 2)
+  const minRatio = Math.min(0.45, SPLIT_MIN_PIECE_M / safeTotal)
+  return Math.min(1 - minRatio, Math.max(minRatio, ratio))
+}
+
+function startSplit(
+  id: string,
+  owners: EffectiveDistrict[],
+  point?: { x: number; y: number },
+): void {
+  if (!editing.value) return
+  const roadName = roadNameMap.value.get(id) || id
+  if (editor.id === null) {
+    ui.toast('请先保存新建片区，再点击已归属其它片区的路段进行分段划入')
+    return
+  }
+  const feature = map.roads.find((item) => item.id === id)
+  if (!feature || feature.geometry.kind !== 'polyline' || feature.geometry.points.length < 2) {
+    ui.toast(`未找到路段「${roadName}」的几何数据，无法分段`)
+    return
+  }
+  const totalLengthM = roadLengthMeters(id)
+  const rawRatio = point ? ratioAtPoint([point.x, point.y], feature.geometry.points) : 0.5
+  splitMode.value = {
+    roadId: id,
+    roadName,
+    ownerNames: owners.map((item) => item.name),
+    ratio: clampSplitRatio(rawRatio, totalLengthM),
+    totalLengthM,
+  }
+}
+
+/** 地图上拖动断点（或点击道路）后更新断点位置 */
+function onSplitMove(ratio: number): void {
+  const mode = splitMode.value
+  if (!mode) return
+  mode.ratio = clampSplitRatio(ratio, mode.totalLengthM)
+}
+
+function moveSplitPoint(id: string, point: { x: number; y: number }): void {
+  const mode = splitMode.value
+  if (!mode) return
+  const feature = map.roads.find((item) => item.id === id)
+  if (!feature || feature.geometry.kind !== 'polyline' || feature.geometry.points.length < 2) return
+  mode.ratio = clampSplitRatio(
+    ratioAtPoint([point.x, point.y], feature.geometry.points),
+    mode.totalLengthM,
+  )
+}
+
+const splitBeforeLength = computed(() =>
+  splitMode.value ? splitMode.value.totalLengthM * splitMode.value.ratio : 0,
+)
+const splitAfterLength = computed(() =>
+  splitMode.value ? splitMode.value.totalLengthM * (1 - splitMode.value.ratio) : 0,
+)
+
+const splitRoadProp = computed(() => {
+  const mode = splitMode.value
+  if (!mode) return null
+  return {
+    featureId: mode.roadId,
+    ratio: mode.ratio,
+    beforeColor: SPLIT_BEFORE_COLOR,
+    afterColor: SPLIT_AFTER_COLOR,
+  }
+})
+
+function cancelSplit(): void {
+  if (splitBusy.value) return
+  splitMode.value = null
+}
+
+/** 整段共用：不打断道路，直接把整条道路同时加入当前片区（交界道路多片区共用） */
+function shareWholeRoad(): void {
+  const mode = splitMode.value
+  if (!mode || !editing.value || splitBusy.value) return
+  splitMode.value = null
+  if (!editor.roadIds.includes(mode.roadId)) editor.roadIds.push(mode.roadId)
+  ui.toast(`已加入当前片区，与「${mode.ownerNames.join('、')}」共用该道路（交界道路可同时归属多个片区）`)
+}
+
+async function chooseSplit(take: 'before' | 'after'): Promise<void> {
+  const mode = splitMode.value
+  if (!mode || splitBusy.value || !editing.value || editor.id === null) return
+  const feature = map.roads.find((item) => item.id === mode.roadId)
+  if (!feature || feature.geometry.kind !== 'polyline' || feature.geometry.points.length < 2) {
+    ui.toast(`未找到路段「${mode.roadName}」的几何数据，无法分段`)
+    return
+  }
+  const cut = pointAlong(feature.geometry.points, mode.ratio)
+  const shift = map.viewShift
+  splitBusy.value = true
+  try {
+    const result = await splitAdminDistrictRoad(editor.id, {
+      featureId: mode.roadId,
+      x: cut[0] - shift.x,
+      y: cut[1] - shift.y,
+      take,
+    })
+    editor.roadIds = editor.roadIds.filter((item) => item !== mode.roadId)
+    if (!editor.roadIds.includes(result.split.takenFeatureId)) {
+      editor.roadIds.push(result.split.takenFeatureId)
+    }
+    splitMode.value = null
+    ui.toast(`「${result.split.name}」已在断点处打断为两段，其中一段划入当前片区（路名不变）`)
+    await Promise.all([loadDistricts(), map.load(true)])
+  } catch (error) {
+    ui.toast(adminErrorText(error, '分段失败，请稍后重试'))
+  } finally {
+    splitBusy.value = false
+  }
+}
+
+function formatSplitLength(length: number): string {
+  return `${length.toFixed(1)} m`
 }
 
 /* ------------------------------ 账号绑定管理 ------------------------------ */
@@ -730,7 +927,7 @@ function closeConfirm(): void {
               <span class="admin-district-item-top">
                 <b>{{ district.name }}</b>
                 <span class="admin-district-item-count">
-                  {{ district.roadCount }} 条道路 · {{ district.accountCount }} 个账号
+                  {{ district.roadCount }} 段道路 · {{ district.accountCount }} 个账号
                 </span>
               </span>
               <span class="admin-district-item-desc">{{ district.description || '暂无说明' }}</span>
@@ -769,8 +966,8 @@ function closeConfirm(): void {
               <div class="admin-card-sub">
                 {{
                   editing
-                    ? '在地图上点击道路可将其加入 / 移出当前片区；交界道路可同时归属多个片区，角标「A+B」表示共用。'
-                    : 'A/B/C/D 四个区域以不同颜色边界标识，道路按所属片区着色并标注字母；点击地图上的道路可定位到对应片区。'
+                    ? '在地图上点击路段可将其加入 / 移出当前片区；点击已归属其它片区的路段进入分段截取模式：拖动断点选择截取位置后划入一段，或整段共用（交界道路可同时归属多个片区，路名不变）。'
+                    : 'A/B/C/D 四个区域以不同颜色边界标识，路段按所属片区着色并标注字母；点击地图上的路段可定位到对应片区。地图更新后片区边界不变，跨片区道路会按边界自动打断为多段（名称不变），沿边界的道路可同时归属相邻片区。'
                 }}
               </div>
             </div>
@@ -794,10 +991,82 @@ function closeConfirm(): void {
               :road-colors="roadColors"
               :badges="roadBadges"
               :regions="regionOverlays"
+              :split-road="splitRoadProp"
               :show-zoom="true"
               :show-reset="true"
               @road-click="onRoadClick"
+              @split-move="onSplitMove"
             />
+          </div>
+          <div
+            v-if="splitMode"
+            class="admin-split-panel"
+            @pointerdown.stop
+            @pointerup.stop
+            @click.stop
+          >
+              <div class="admin-split-head">
+                <div class="admin-split-title">
+                  <b>分段截取 · {{ splitMode.roadName }}</b>
+                  <small>当前归属：{{ splitMode.ownerNames.join('、') }}</small>
+                </div>
+                <button
+                  type="button"
+                  class="admin-split-close"
+                  aria-label="取消分段"
+                  :disabled="splitBusy"
+                  @click="cancelSplit"
+                >
+                  <AppIcon name="close" :size="14" />
+                </button>
+              </div>
+              <p class="admin-split-tip">
+                拖动地图上的圆点（或按住这条道路拖动）调整断点位置，再选择把哪一段划入当前片区；两段路名保持不变。
+              </p>
+              <div class="admin-split-lengths">
+                <span class="admin-split-len">
+                  <i :style="{ background: SPLIT_BEFORE_COLOR }"></i>
+                  前半段 {{ formatSplitLength(splitBeforeLength) }}
+                </span>
+                <span class="admin-split-len">
+                  <i :style="{ background: SPLIT_AFTER_COLOR }"></i>
+                  后半段 {{ formatSplitLength(splitAfterLength) }}
+                </span>
+              </div>
+              <div class="admin-split-actions">
+                <button
+                  type="button"
+                  class="admin-btn sm"
+                  :disabled="splitBusy"
+                  @click="cancelSplit"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  class="admin-btn sm"
+                  :disabled="splitBusy"
+                  @click="shareWholeRoad"
+                >
+                  整段共用当前片区
+                </button>
+                <button
+                  type="button"
+                  class="admin-btn sm primary"
+                  :disabled="splitBusy"
+                  @click="chooseSplit('before')"
+                >
+                  {{ splitBusy ? '处理中…' : '划入前半段' }}
+                </button>
+                <button
+                  type="button"
+                  class="admin-btn sm primary"
+                  :disabled="splitBusy"
+                  @click="chooseSplit('after')"
+                >
+                  {{ splitBusy ? '处理中…' : '划入后半段' }}
+                </button>
+              </div>
           </div>
 
           <div class="admin-district-legend">
@@ -811,10 +1080,10 @@ function closeConfirm(): void {
             >
               <i :style="{ background: item.color }"></i>
               <span>{{ item.name }}</span>
-              <small>{{ item.roadCount }} 条</small>
+              <small>{{ item.roadCount }} 段</small>
             </button>
             <span v-if="!mapLegend.length" class="admin-muted">暂无片区</span>
-            <span class="admin-district-legend-hint">未着色的道路尚未划分片区；角标 A+B 表示交界道路同时归属多个片区</span>
+            <span class="admin-district-legend-hint">未着色的道路尚未划分片区；跨片区道路已按片区边界自动打断为多段，沿边界道路可同时归属多个片区（角标 A+B 表示共用）</span>
           </div>
         </section>
 
@@ -826,7 +1095,7 @@ function closeConfirm(): void {
                 {{ editor.id === null ? '新增道路片区' : '编辑道路片区' }}
               </div>
               <div class="admin-card-sub">
-                名称唯一；交界道路可同时归属多个片区并共用，对应片区经理均可管理；多个账号可绑定同一片区共享道路范围
+                名称唯一；跨片区道路按片区边界自动打断为多段，交界处的道路可同时归属多个片区；多个账号可绑定同一片区共享道路范围
               </div>
             </div>
           </div>
@@ -898,7 +1167,7 @@ function closeConfirm(): void {
               </p>
             </div>
             <div class="admin-field full">
-              <span>道路范围（已选 {{ editor.roadIds.length }} 条，点击地图道路增减）</span>
+              <span>路段范围（已选 {{ editor.roadIds.length }} 段，点击地图路段增减）</span>
               <div v-if="editorRoadChips.length" class="admin-district-road-chips">
                 <span v-for="road in editorRoadChips" :key="road.id" class="admin-road-chip">
                   <i class="admin-road-chip-dot" :style="{ background: road.color }" aria-hidden="true"></i>
@@ -925,7 +1194,7 @@ function closeConfirm(): void {
                 <button type="button" class="admin-btn sm" :disabled="saving" @click="clearEditorRoads">
                   清空已选道路
                 </button>
-                <span class="admin-muted">交界道路可同时加入多个片区（角标 A+B 表示共用），绑定各片区的经理均可管理；点击已有道路可移出当前片区。</span>
+                <span class="admin-muted">点击已归属其它片区的路段可拖动断点截取一段划入，或整段共用（交界道路可同时归属多个片区）；点击已有路段可移出当前片区。</span>
               </div>
             </div>
           </div>
@@ -961,9 +1230,9 @@ function closeConfirm(): void {
           <div class="admin-district-detail">
             <div class="admin-district-detail-block">
               <div class="admin-district-block-head">
-                <span>道路范围</span>
+                <span>路段范围</span>
                 <span class="admin-count">
-                  共 {{ selectedDistrict.roadCount }} 条<template v-if="selectedSharedCount"> · {{ selectedSharedCount }} 条与其他片区共用</template>
+                  共 {{ selectedDistrict.roadCount }} 段<template v-if="selectedSharedCount"> · {{ selectedSharedCount }} 段与其他片区共用</template>
                 </span>
               </div>
               <div v-if="selectedDistrict.roads.length" class="admin-district-road-chips">

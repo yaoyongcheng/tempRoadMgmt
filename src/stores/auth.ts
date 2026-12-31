@@ -6,6 +6,7 @@ import {
   clearTokens,
   currentScope,
   hasToken,
+  projectCodeOf,
   setSessionScope,
   setTokens,
   type SessionScope,
@@ -137,7 +138,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(account: string, password: string, next: Role): Promise<UserProfile> {
     loading.value = true
     try {
-      const result = await loginApi(account.trim(), password, next)
+      const result = await loginApi(account.trim(), password, next, projectCodeOf(currentScope()))
       setTokens(result)
       const mapped = mapUser(result.user)
       user.value = mapped

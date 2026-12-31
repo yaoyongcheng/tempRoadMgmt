@@ -2508,6 +2508,7 @@
 }
 
 .admin-district-map {
+  position: relative;
   height: clamp(340px, 48vh, 520px);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -2517,6 +2518,96 @@
 
 .admin-district-map .map-block {
   height: 100%;
+}
+
+/* 分段截取面板：拖动地图上的断点选择截取位置，不遮挡地图 */
+.admin-split-panel {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: #f8fbff;
+}
+
+.admin-split-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-split-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-split-title b {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.admin-split-title small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.admin-split-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.admin-split-close:hover {
+  border-color: var(--line);
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.admin-split-tip {
+  margin: 6px 0 8px;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.admin-split-lengths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.admin-split-len {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-split-len i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.admin-split-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .admin-district-legend {
@@ -5335,4 +5426,61 @@ a.admin-btn {
   .flow-rules ul {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* --------------------------- 多项目切换入口 --------------------------- */
+
+.admin-project-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line);
+}
+
+.admin-project-switch-label {
+  font-size: 12px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.admin-project-switch-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--primary);
+}
+
+.admin-project-switch-control select {
+  max-width: 190px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.admin-project-switch-control select:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--text);
+}
+
+.admin-login-input select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
 }

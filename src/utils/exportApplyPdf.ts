@@ -61,11 +61,29 @@ export interface PdfExportResult {
   filename: string
 }
 
-export async function exportApplyPdf(
+export type PdfOrientation = 'portrait' | 'landscape'
+
+/**
+ * 一次导出生成的 PDF 文件 + 整页预览图。
+ * 现有 PDF 是单页 JPEG 内嵌（页面像素与画布一致），预览图就是 PDF 里那一页的原图，
+ * 供「导出后预览并打印」界面展示，以及 window.print() 打印同一张纸面。
+ */
+export interface BuiltPdf {
+  blob: Blob
+  filename: string
+  title: string
+  /** 整页 JPEG data URL（预览 / 打印用，与 PDF 内嵌图字节一致） */
+  dataUrl: string
+  width: number
+  height: number
+  orientation: PdfOrientation
+}
+
+export async function buildApplyPdf(
   app: Application,
   source: PdfMapSource,
   options: PdfExportOptions = {},
-): Promise<PdfExportResult> {
+): Promise<BuiltPdf> {
   const showUnit = options.showUnit !== false
   // 先算出表单各行的排版结果：地图单元格的高度决定贴图的宽高比，
   // 贴图按这个比例裁viewBox，才能正好铺满单元格而不留大片空白
@@ -73,11 +91,31 @@ export async function exportApplyPdf(
   const art = buildMapSvg(app, source, metrics.mapAspect)
   const image = await loadSvg(art.svg).catch(() => null)
   const canvas = paintForm(app, image, art, metrics, showUnit)
-  const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.86))
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.86)
+  const jpeg = dataUrlBytes(dataUrl)
   const blob = jpegToPdf(jpeg, canvas.width, canvas.height)
   const filename = `${app.code}-临时占道申请表.pdf`
-  const result = await deliverPdf(blob, filename, `${app.code} 临时占道申请表`)
-  return { result, filename }
+  const title = `${app.code} 临时占道申请表`
+  return {
+    blob,
+    filename,
+    title,
+    dataUrl,
+    width: canvas.width,
+    height: canvas.height,
+    orientation: 'portrait',
+  }
+}
+
+/** 兼容旧调用：生成后直接走系统分享 / 下载（不经过预览层） */
+export async function exportApplyPdf(
+  app: Application,
+  source: PdfMapSource,
+  options: PdfExportOptions = {},
+): Promise<PdfExportResult> {
+  const built = await buildApplyPdf(app, source, options)
+  const result = await deliverPdf(built.blob, built.filename, built.title)
+  return { result, filename: built.filename }
 }
 
 /** 地图贴图四周留白（纸张像素）：比表格线略内收，看起来不会贴边 */

@@ -1,8 +1,10 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import type { Role } from '@/types'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useMapStore } from '@/stores/map'
 import { useMetaStore } from '@/stores/meta'
+import { firstAdminNavPath } from '@/config/adminMenu'
 import { updatePageTransition } from '@/utils/pageTransition'
 import { isChunkLoadError, recoverFromAssetError, rememberRecoveryTarget } from '@/utils/chunkRecovery'
 
@@ -259,11 +261,52 @@ function homeOf(role: Role | null): string {
   return role === 'LABOR' ? '/labor' : '/manager'
 }
 
+/** 移动端路由 → 项目配置里的功能模块标识（disabledModules 命中时隐藏入口并拦截直达） */
+const MOBILE_ROUTE_MODULES: Record<string, string> = {
+  'labor-home': 'home',
+  'labor-new': 'home',
+  'labor-edit': 'home',
+  'labor-pick': 'home',
+  'labor-detail': 'home',
+  'manager-workbench': 'work',
+  'manager-detail': 'work',
+  'manager-edit': 'work',
+  'manager-pick': 'work',
+  'manager-conflict': 'work',
+  overview: 'map',
+  'labor-live': 'live',
+  'manager-live': 'live',
+}
+
+/** 当前项目下移动端可用的首个落地页（优先角色首页，其次总图 / 我的） */
+function firstMobilePath(approver: boolean, isDisabled: (module: string) => boolean): string {
+  const candidates = approver
+    ? [
+        { path: '/manager', module: 'work' },
+        { path: '/map', module: 'map' },
+        { path: '/mine', module: '' },
+      ]
+    : [
+        { path: '/labor', module: 'home' },
+        { path: '/map', module: 'map' },
+        { path: '/mine', module: '' },
+      ]
+  for (const item of candidates) {
+    if (!item.module || !isDisabled(item.module)) return item.path
+  }
+  return '/mine'
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   // 管理台与移动端使用相互独立的会话（令牌与用户资料分开存储）：
   // 先按目标路由切换作用域，再校验对应作用域的登录态。
   auth.switchScope(to.meta.admin ? 'admin' : 'biz')
+  // 项目配置决定请求头里的项目标识与页面展示名称：先取回配置再校验登录态，
+  // 保证后续 /auth/me 等请求已经带上当前项目。
+  const projects = useProjectStore()
+  await waitAtMost(projects.ensure(), PREHEAT_TIMEOUT)
+  projects.syncCodes()
   // 刷新页面时先校验令牌，避免用过期身份进入页面
   if (!auth.ready) await auth.restore()
   // 旧版本把超级管理员令牌共用存在业务键下：业务作用域不认超管身份，
@@ -282,6 +325,12 @@ router.beforeEach(async (to) => {
       const query = raw.startsWith('/admin/') && !raw.startsWith('/admin/login') ? { redirect: raw } : {}
       return { path: '/admin/login', replace: true, query }
     }
+    // 当前项目禁用的管理模块不能通过直达链接进入
+    const nav = to.meta.adminNav
+    if (nav && projects.isModuleDisabled(nav, 'admin')) {
+      const fallback = firstAdminNavPath((id) => projects.isModuleDisabled(id, 'admin'))
+      if (fallback !== to.path) return { path: fallback, replace: true }
+    }
     return true
   }
 
@@ -289,7 +338,9 @@ router.beforeEach(async (to) => {
     return auth.authed && auth.role ? { path: home, replace: true } : true
   }
   if (!auth.authed || !auth.role) {
-    return { path: '/', replace: true }
+    // 记录原本要去的业务页（如 iOS 桌面图标交接 Safari 时的「导出后打印」深链），登录后跳回
+    const redirect = to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : {}
+    return { path: '/', replace: true, query: redirect }
   }
   const allowed = to.meta.role
     ? Array.isArray(to.meta.role)
@@ -298,6 +349,12 @@ router.beforeEach(async (to) => {
     : null
   if (allowed && !allowed.includes(auth.role)) {
     return { path: home, replace: true }
+  }
+  // 当前项目禁用的移动端模块不能通过直达链接进入
+  const moduleId = typeof to.name === 'string' ? MOBILE_ROUTE_MODULES[to.name] : undefined
+  if (moduleId && projects.isModuleDisabled(moduleId, 'biz')) {
+    const fallback = firstMobilePath(auth.isApprover, (module) => projects.isModuleDisabled(module, 'biz'))
+    if (fallback !== to.path) return { path: fallback, replace: true }
   }
   // 字典与地图是页面基础数据，预热失败也不拦路由，页面各自展示重试入口。
   // 占道总图首屏由 overview-bundle 一次带回 site + meta，不再在这里串行预热两次请求。

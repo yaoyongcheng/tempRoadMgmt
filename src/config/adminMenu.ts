@@ -85,3 +85,17 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     ],
   },
 ]
+
+/** 按项目配置过滤管理台菜单：disabledModules 命中的模块不展示入口 */
+export function visibleAdminNavGroups(isDisabled: (id: AdminNavId) => boolean): AdminNavGroup[] {
+  return ADMIN_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !isDisabled(item.id)),
+  })).filter((group) => group.items.length > 0)
+}
+
+/** 当前项目允许访问的第一个管理台页面（用于禁用模块或被切换项目时回退） */
+export function firstAdminNavPath(isDisabled: (id: AdminNavId) => boolean): string {
+  const groups = visibleAdminNavGroups(isDisabled)
+  return groups[0]?.items[0]?.to ?? '/admin/accounts'
+}

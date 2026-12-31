@@ -44,6 +44,7 @@ export const useMapStore = defineStore('map', () => {
   const loaded = ref(false)
 
   let pending: Promise<void> | null = null
+  let generation = 0
 
   /* ------------------------- 占道区域（划片区） ------------------------- */
   /** 移动端新建申请 / 选路段用的 A/B/C/D 片区及其道路范围 */
@@ -299,15 +300,21 @@ export const useMapStore = defineStore('map', () => {
     if (districtsLoaded.value && !force) return
     districtsLoading.value = true
     districtsError.value = ''
+    const seq = generation
     districtsPending = (async () => {
       try {
-        districts.value = await fetchMapDistricts()
+        const result = await fetchMapDistricts()
+        if (seq !== generation) return
+        districts.value = result
         districtsLoaded.value = true
       } catch (err) {
+        if (seq !== generation) return
         districtsError.value = err instanceof ApiError ? err.message : '占道区域加载失败'
       } finally {
-        districtsLoading.value = false
-        districtsPending = null
+        if (seq === generation) {
+          districtsLoading.value = false
+          districtsPending = null
+        }
       }
     })()
     return districtsPending
@@ -322,15 +329,21 @@ export const useMapStore = defineStore('map', () => {
     if (loaded.value && !force) return
     loading.value = true
     error.value = ''
+    const seq = generation
     pending = (async () => {
       try {
-        output.value = await loadSiteMap()
+        const result = await loadSiteMap()
+        if (seq !== generation) return
+        output.value = result
         loaded.value = true
       } catch (err) {
+        if (seq !== generation) return
         error.value = err instanceof ApiError ? err.message : '地图加载失败'
       } finally {
-        loading.value = false
-        pending = null
+        if (seq === generation) {
+          loading.value = false
+          pending = null
+        }
       }
     })()
     return pending
@@ -350,6 +363,21 @@ export const useMapStore = defineStore('map', () => {
     error.value = ''
   }
 
+  /** 切换项目 / 切换账号时清空地图与片区缓存，并让仍在途的旧请求失效 */
+  function reset(): void {
+    generation += 1
+    pending = null
+    districtsPending = null
+    output.value = { ...EMPTY, base: { ...EMPTY.base }, features: [] }
+    loading.value = false
+    error.value = ''
+    loaded.value = false
+    districts.value = []
+    districtsLoading.value = false
+    districtsError.value = ''
+    districtsLoaded.value = false
+  }
+
   function feature(id: string): MapFeature | undefined {
     return output.value.features.find((item) => item.id === id)
   }
@@ -367,12 +395,15 @@ export const useMapStore = defineStore('map', () => {
     roadLabels,
     viewBox,
     baseContent,
+    /** 内容整体平移量（地图原始坐标 → 画布坐标）；提交原始坐标给后端时需减回去 */
+    viewShift,
     ready,
     loading,
     error,
     load,
     ensure,
     applySite,
+    reset,
     feature,
     roadLength,
     districts,

@@ -49,20 +49,27 @@ export const useMetaStore = defineStore('meta', () => {
   resetActiveLegends()
 
   let pending: Promise<void> | null = null
+  let generation = 0
 
   async function load(force = false): Promise<void> {
     if (pending) return pending
     if (loaded.value && !force) return
     loading.value = true
     error.value = ''
+    const seq = generation
     pending = (async () => {
       try {
-        applyMeta(await fetchMeta())
+        const result = await fetchMeta()
+        if (seq !== generation) return
+        applyMeta(result)
       } catch (err) {
+        if (seq !== generation) return
         error.value = err instanceof ApiError ? err.message : '字典加载失败'
       } finally {
-        loading.value = false
-        pending = null
+        if (seq === generation) {
+          loading.value = false
+          pending = null
+        }
       }
     })()
     return pending
@@ -82,5 +89,16 @@ export const useMetaStore = defineStore('meta', () => {
     setActiveLegends(legends)
   }
 
-  return { data, loaded, loading, error, load, ensure, applyMeta }
+  /** 切换项目 / 切换账号时回到内置兜底字典，让仍在途的旧请求失效 */
+  function reset(): void {
+    generation += 1
+    pending = null
+    data.value = FALLBACK
+    loaded.value = false
+    loading.value = false
+    error.value = ''
+    resetActiveLegends()
+  }
+
+  return { data, loaded, loading, error, load, ensure, applyMeta, reset }
 })

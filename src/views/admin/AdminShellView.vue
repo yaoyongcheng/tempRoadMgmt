@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import type { AdminNavId } from '@/config/adminMenu'
 import AdminLayout from '@/components/admin/AdminLayout.vue'
+import { useProjectStore } from '@/stores/project'
 
 /**
  * 管理台共享外壳路由。
@@ -12,9 +13,12 @@ import AdminLayout from '@/components/admin/AdminLayout.vue'
  * 各页面的顶栏操作按钮通过 Teleport 投递到 #admin-header-actions。
  */
 const route = useRoute()
+const project = useProjectStore()
 const active = computed<AdminNavId>(() => route.meta.adminNav ?? 'accounts')
 const title = computed(() => route.meta.title ?? '')
 const subtitle = computed(() => route.meta.adminSubtitle ?? '')
+/** 切换项目后内容区按项目重建，确保各页面重新拉取当前项目的数据，不残留上一个项目的列表 / 编辑态 */
+const pageKey = computed(() => `${route.path}|${project.adminActiveCode}|${project.adminRevision}`)
 </script>
 
 <template>
@@ -22,9 +26,9 @@ const subtitle = computed(() => route.meta.adminSubtitle ?? '')
     <template #actions>
       <div id="admin-header-actions" class="admin-header-actions-slot"></div>
     </template>
-    <RouterView v-slot="{ Component, route: current }">
+    <RouterView v-slot="{ Component }">
       <Transition name="admin-page" mode="out-in">
-        <div :key="current.path" class="admin-page">
+        <div :key="pageKey" class="admin-page">
           <component :is="Component" />
         </div>
       </Transition>

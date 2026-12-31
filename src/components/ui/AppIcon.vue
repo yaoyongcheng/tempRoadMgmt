@@ -38,6 +38,8 @@ const ICONS = {
   'eye-off':
     '<path d="M2.5 12S6.2 6.5 12 6.5 21.5 12 21.5 12 17.8 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.4"/><path d="M5 19 19 5" stroke-linecap="round"/>',
   doc: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5" stroke-linecap="round"/>',
+  print:
+    '<path d="M7 8.5V4.5h10v4" stroke-linejoin="round"/><rect x="4.5" y="8.5" width="15" height="8" rx="2"/><path d="M7 13.5h10v5.5H7z" stroke-linejoin="round"/><path d="M16.5 11.5h.5" stroke-linecap="round"/>',
   clipboard:
     '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 4.5V3.5h6v1M8 10h8M8 14h8M8 18h5" stroke-linecap="round"/>',
   map: '<path d="M9 4.5 4 6.5v13l5-2 6 2 5-2v-13l-5 2-6-2z" stroke-linejoin="round"/><path d="M9 4.5v13M15 6.5v13"/>',

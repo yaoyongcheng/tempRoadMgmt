@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { pageTransition } from '@/utils/pageTransition'
 import Toast from '@/components/shell/Toast.vue'
 import UpdateBanner from '@/components/shell/UpdateBanner.vue'
+import PdfPreviewOverlay from '@/components/shell/PdfPreviewOverlay.vue'
 import { useMapSyncWatch } from '@/composables/useMapSyncWatch'
 
 const route = useRoute()
@@ -41,6 +42,8 @@ const adminMode = computed(() => route.meta.admin === true)
           </Transition>
         </RouterView>
       </div>
+      <!-- 导出的 PDF 全屏预览：自带的打印图层会 Teleport 到 body，不占应用布局 -->
+      <PdfPreviewOverlay />
       <Toast />
       <UpdateBanner />
     </div>

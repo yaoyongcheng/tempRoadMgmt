@@ -5,6 +5,7 @@ import type {
   AdminMapConfigVO,
   AdminMapSyncResultVO,
   AdminMapVersionVO,
+  DistrictRoadSplitResultVO,
   LegendOptionsVO,
   MapEditorLaunchVO,
   MapLegendVO,
@@ -282,6 +283,26 @@ export function updateAdminDistrictRoads(id: number, roadIds: string[]): Promise
   return request<RoadDistrictVO>(`/admin/districts/${id}/roads`, {
     method: 'PUT',
     body: { roadIds },
+  })
+}
+
+export interface DistrictRoadSplitPayload {
+  featureId: string
+  /** 点击位置（项目地图原始坐标） */
+  x: number
+  y: number
+  /** 划入当前片区的半段：before=道路起点到点击处，after=点击处到道路终点 */
+  take: 'before' | 'after'
+}
+
+/** 手动分段：在点击位置把一条道路打断为两段，把其中一段划入当前片区（名称保持不变） */
+export function splitAdminDistrictRoad(
+  id: number,
+  payload: DistrictRoadSplitPayload,
+): Promise<DistrictRoadSplitResultVO> {
+  return request<DistrictRoadSplitResultVO>(`/admin/districts/${id}/roads/split`, {
+    method: 'POST',
+    body: payload,
   })
 }
 

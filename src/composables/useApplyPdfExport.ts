@@ -2,7 +2,8 @@ import { ref, type Ref } from 'vue'
 import type { Application } from '@/types'
 import { useMapStore } from '@/stores/map'
 import { useUiStore } from '@/stores/ui'
-import { exportApplyPdf } from '@/utils/exportApplyPdf'
+import { buildApplyPdf } from '@/utils/exportApplyPdf'
+import { openPdfPreview } from '@/composables/usePdfPreview'
 
 /**
  * 「导出PDF」——申请详情（劳务端）与审批详情（管理端）共用的一份导出。
@@ -12,6 +13,10 @@ import { exportApplyPdf } from '@/utils/exportApplyPdf'
  * （`<单号>-临时占道申请表.pdf`）、同样的「导出中」禁用态与失败提示。
  * 抽成 composable 而不是各写一份，是为了以后只改一处、两端不会走偏。
  *
+ * 生成后交给全局 PDF 预览层（components/shell/PdfPreviewOverlay.vue）：
+ * 右上角「打印」调起手机系统打印（AirPrint / 系统打印服务）；底部的「导出 PDF」
+ * 仍调用原来的 deliverPdf（安全上下文走系统分享，可发微信；HTTP 下下载文件），
+ * 原有导出 PDF 文件的能力完整保留。
  * 失败时只 toast、不抛错：导出属于增强能力，不能影响详情页本身的浏览与审批操作。
  */
 export interface ApplyPdfExportOptions {
@@ -32,7 +37,7 @@ export function useApplyPdfExport(app: Ref<Application | undefined>, options: Ap
     if (!item || exporting.value) return
     exporting.value = true
     try {
-      const { result, filename } = await exportApplyPdf(
+      const built = await buildApplyPdf(
         item,
         {
           baseContent: map.baseContent,
@@ -43,9 +48,8 @@ export function useApplyPdfExport(app: Ref<Application | undefined>, options: Ap
         },
         { showUnit: options.showUnit !== false },
       )
-      // saved = 真写进本地文件（移动端容器）；shared = 走了系统分享/下载
-      if (result === 'saved') ui.toast(`已导出 ${filename}`)
-      else if (result === 'shared') ui.toast('已导出申请单')
+      // 预览层里右上角「打印」、底部「导出 PDF（保存 / 分享）」保留原 deliverPdf 能力
+      openPdfPreview(built)
     } catch (error) {
       console.error('[apply-detail] 导出 PDF 失败', error)
       ui.toast('导出失败，请重试')

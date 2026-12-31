@@ -11,6 +11,12 @@
 const TOKEN_KEY = 'hz-occupy-token-v1'
 const ADMIN_TOKEN_KEY = 'hz-occupy-admin-token-v1'
 
+/** 当前项目标识按会话作用域分别保存：管理台与移动端可各自停留在不同项目 */
+const PROJECT_KEY: Record<SessionScope, string> = {
+  biz: 'hz-occupy-project-biz-v1',
+  admin: 'hz-occupy-project-admin-v1',
+}
+
 /**
  * 会话作用域：
  * - biz：移动端业务账号（内部审批 / 劳务分包）
@@ -21,6 +27,36 @@ const ADMIN_TOKEN_KEY = 'hz-occupy-admin-token-v1'
 export type SessionScope = 'biz' | 'admin'
 
 let scope: SessionScope = 'biz'
+
+function readProjectCode(s: SessionScope): string {
+  try {
+    return localStorage.getItem(PROJECT_KEY[s])?.trim() || ''
+  } catch {
+    return ''
+  }
+}
+
+const projectCodes: Record<SessionScope, string> = {
+  biz: readProjectCode('biz'),
+  admin: readProjectCode('admin'),
+}
+
+/** 读取指定作用域当前项目标识；未切换时为空，由后端按默认项目处理 */
+export function projectCodeOf(s: SessionScope = scope): string {
+  return projectCodes[s] || ''
+}
+
+/** 设置指定作用域当前项目标识（项目切换入口调用） */
+export function setProjectCode(code: string, s: SessionScope = scope): void {
+  const value = code.trim()
+  projectCodes[s] = value
+  try {
+    if (value) localStorage.setItem(PROJECT_KEY[s], value)
+    else localStorage.removeItem(PROJECT_KEY[s])
+  } catch {
+    /* 隐私模式下写不进去也不影响本次会话 */
+  }
+}
 
 function tokenKey(s: SessionScope): string {
   return s === 'admin' ? ADMIN_TOKEN_KEY : TOKEN_KEY
@@ -99,7 +135,10 @@ export function hasToken(): boolean {
  * <p>图片这类二进制资源不走 JSON 信封，但同样要带令牌，用 {@link request} 取不了。
  */
 export function authHeader(): Record<string, string> {
-  return tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {}
+  const headers: Record<string, string> = {}
+  if (tokens?.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`
+  if (projectCodes[scope]) headers['X-Project-Code'] = projectCodes[scope]
+  return headers
 }
 
 export function setTokens(input: { accessToken: string; refreshToken: string; expiresIn: number }): void {
@@ -194,6 +233,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (auth && tokens?.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`
+  if (projectCodes[scope]) headers['X-Project-Code'] = projectCodes[scope]
 
   let response: Response
   try {

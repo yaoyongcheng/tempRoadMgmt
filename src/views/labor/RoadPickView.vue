@@ -952,7 +952,7 @@ function leaveToBack(): void {
         <div v-if="selectedDistrict" class="pick-district-bar" :style="{ '--district-color': selectedDistrict.color }">
           <i aria-hidden="true"></i>
           <span>占道区域：<b>{{ selectedDistrict.name }}</b></span>
-          <em>仅可选 {{ selectedDistrict.name }} 内道路（交界道路共用）</em>
+          <em>仅可选 {{ selectedDistrict.name }} 内路段（跨片区道路已分段）</em>
         </div>
 
         <div v-if="tabBar" ref="tabBarEl" class="location-pin">

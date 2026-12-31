@@ -3344,3 +3344,141 @@ input[type='range'] {
   border-radius: 4px;
   background: #fff;
 }
+
+/* ---------- PDF 预览的打印图层（PdfPreviewOverlay + window.print()） ----------
+ * 打印图层挂在 body 下，屏幕上始终隐藏；@media print 时把应用其余节点全部藏掉，
+ * 只保留这一张与 PDF 内嵌页一致的整页图，按 @page A4（纵/横）铺满纸张。
+ * 纯 HTTP 部署同样可用：window.print() 不属于安全上下文限制的 API。 */
+.pdf-print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body > :not(.pdf-print-root) {
+    display: none !important;
+  }
+
+  body > .pdf-print-root {
+    display: block !important;
+    box-sizing: border-box;
+    width: 210mm;
+    height: 297mm;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #fff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > .pdf-print-root.is-landscape {
+    width: 297mm;
+    height: 210mm;
+  }
+
+  body > .pdf-print-root img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* --------------------------- 多项目展示与切换 --------------------------- */
+
+.login-project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #f4f7ff;
+}
+
+.login-project-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #5a6b86;
+  white-space: nowrap;
+}
+
+.login-project-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d3b68;
+}
+
+.login-project-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 64%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d3b68;
+  text-align: right;
+}
+
+.mine-row > .mine-project-name {
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 650;
+  color: #1d3b68;
+}
+
+.mine-project-name + .mine-chev {
+  margin-left: 0;
+}
+
+.project-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-pick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid #e3e9f4;
+  border-radius: 14px;
+  background: #fff;
+  font-size: 16px;
+  color: #23324a;
+}
+
+.project-pick-item.on {
+  border-color: #3b7cff;
+  background: #f5f9ff;
+  color: #3b7cff;
+  font-weight: 650;
+}
+
+.project-pick-tip {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #7b889c;
+}

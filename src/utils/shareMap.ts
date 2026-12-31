@@ -1,4 +1,4 @@
-import { jpegToPdf, deliverPdf } from './exportApplyPdf'
+import { jpegToPdf, deliverPdf, type BuiltPdf } from './exportApplyPdf'
 import { pointAlong } from './geometry'
 import { DEVICE_MARKER_OUTLINE_RATIO, DEVICE_MARKER_SCALE } from './roadBand'
 import { roadLegends } from './mapLegends'
@@ -75,7 +75,7 @@ export interface OverviewPdfInput {
   filename?: string
 }
 
-export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'shared' | 'saved' | 'cancelled'> {
+export async function buildOverviewPdf(input: OverviewPdfInput): Promise<BuiltPdf> {
   const view = parseViewBox(input.viewBox)
 
   // A4 横向（宽 297mm × 高 210mm）：地图按真实宽高比居中贴进单元格，宁可左右留白也不拉伸/裁切；
@@ -167,10 +167,27 @@ export async function exportOverviewPdf(input: OverviewPdfInput): Promise<'share
   }
   paintCallouts(ctx, input, view, mapRect, ui, calloutBounds)
 
-  const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92))
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92)
+  const jpeg = dataUrlBytes(dataUrl)
   const blob = jpegToPdf(jpeg, canvas.width, canvas.height)
   const filename = input.filename || `每日临时占道申请总图 ${input.period}.pdf`
-  return deliverPdf(blob, filename, `每日临时占道申请总图 ${input.period}`)
+  return {
+    blob,
+    filename,
+    title: `每日临时占道申请总图 ${input.period}`,
+    dataUrl,
+    width: canvas.width,
+    height: canvas.height,
+    orientation: 'landscape',
+  }
+}
+
+/** 兼容旧调用：生成后直接走系统分享 / 下载（不经过预览层） */
+export async function exportOverviewPdf(
+  input: OverviewPdfInput,
+): Promise<'shared' | 'saved' | 'cancelled'> {
+  const built = await buildOverviewPdf(input)
+  return deliverPdf(built.blob, built.filename, built.title)
 }
 
 function buildMapSvg(input: OverviewPdfInput, view: { x: number; y: number; w: number; h: number }): string {

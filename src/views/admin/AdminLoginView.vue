@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -14,9 +15,22 @@ import AppIcon from '@/components/ui/AppIcon.vue'
  */
 
 const auth = useAuthStore()
+const project = useProjectStore()
 const ui = useUiStore()
 const router = useRouter()
 const route = useRoute()
+
+/** 管理台当前项目（未切换时为配置的默认项目，即武汉楚能二期） */
+const projectCode = computed({
+  get: () => project.adminActiveCode,
+  set: (value: string) => {
+    project.switchAdmin(value)
+  },
+})
+
+onMounted(() => {
+  void project.ensure()
+})
 
 /** 记住密码（仅管理台登录页自用）：登录成功才写入，取消勾选立即清除，下次进入自动回填账号与密码 */
 const REMEMBER_KEY = 'hz-occupy-admin-remember'
@@ -66,6 +80,7 @@ async function submit(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
+    if (!project.loaded) await project.ensure()
     const who = await auth.login(acc, password.value, 'SUPER_ADMIN')
     if (who.role !== 'SUPER_ADMIN') {
       auth.logoutLocal()
@@ -143,7 +158,19 @@ async function submit(): Promise<void> {
       <form class="admin-login-card" @submit.prevent="submit">
         <span class="admin-login-badge"><AppIcon name="shield" :size="20" /></span>
         <h2 class="admin-login-title">超级管理员登录</h2>
-        <p class="admin-login-sub">请输入管理台专属账号与密码</p>
+        <p class="admin-login-sub">请输入管理台专属账号与密码，当前项目：{{ project.adminName }}</p>
+
+        <label class="admin-login-field">
+          <span>所属项目</span>
+          <span class="admin-login-input">
+            <AppIcon name="location" :size="18" />
+            <select v-model="projectCode" aria-label="选择管理台项目" autocomplete="off">
+              <option v-for="item in project.adminProjects" :key="item.code" :value="item.code">
+                {{ item.adminName || item.name }}
+              </option>
+            </select>
+          </span>
+        </label>
 
         <label class="admin-login-field">
           <span>管理员账号</span>

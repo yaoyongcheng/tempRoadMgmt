@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { LegendShape, MapFeature, RoadTone } from '@/types'
 import { useMapStore } from '@/stores/map'
-import { distanceToPolyline, pointAlong, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
+import { distanceToPolyline, pointAlong, polylineLength, polylineMid, ratioAtPoint, sliceByMeters, trimEnds } from '@/utils/geometry'
 import { layoutBubbles, leaderOf, type BubbleRect, type BubbleSpec } from '@/utils/bubbleLayout'
 import { bubbleTailGeo, type BubbleTailGeo } from '@/utils/bubbleTail'
 import { DEVICE_MARKER_OUTLINE_RATIO, deviceMarkerWidth, roadBandWidth } from '@/utils/roadBand'
@@ -115,6 +115,18 @@ const props = withDefaults(
       labelY?: number
     }[]
     /**
+     * 划片区管理「分段截取」模式：高亮待分段道路并显示可拖动的断点。
+     * ratio 为断点沿道路的长度比例（0~1），拖动断点 / 按住该道路拖动时沿道路实时更新并回传 splitMove。
+     */
+    splitRoad?: {
+      featureId: string
+      ratio: number
+      /** 断点前半段颜色 */
+      beforeColor: string
+      /** 断点后半段颜色 */
+      afterColor: string
+    } | null
+    /**
      * 地图底部被页面浮层（如总图图例）占掉的高度（屏幕像素）。
      * 气泡排版会把这块让出来，避免气泡落在图例下面被压住文字；
      * 气泡始终限制在地图区域内排版，边缘处允许被地图边框裁切，绝不压到地图外的页面按钮。
@@ -147,6 +159,7 @@ const props = withDefaults(
     markers: () => [],
     mutedIds: () => [],
     regions: () => [],
+    splitRoad: null,
     pointBubbles: () => [],
     markerDraggable: true,
     tapLocked: false,
@@ -167,7 +180,10 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  roadClick: [id: string]
+  /** 点中道路：id 为道路 / 路段 featureId，point 为点击位置（与 roads 几何同一坐标系） */
+  roadClick: [id: string, point: { x: number; y: number }]
+  /** 分段截取模式：拖动断点后回传新的断点位置（沿道路的长度比例 0~1） */
+  splitMove: [ratio: number]
   bubbleClick: [id: string]
   markerMove: [id: string, atM: number]
   /**
@@ -370,6 +386,8 @@ const gesture = {
   lastTapHit: false,
   /** 正在拖动的车辆点位（拖动期间不平移地图） */
   marker: null as { id: string; featureId: string } | null,
+  /** 正在拖动分段截取断点（拖动期间不平移地图） */
+  split: false,
   /** 本次手势对应的外层滚动容器：地图顶到边界后，剩余位移交给它 */
   scroller: null as HTMLElement | null,
 }
@@ -525,8 +543,33 @@ const mutedRoadShapes = computed(() => {
       points: (road.geometry as { points: [number, number][] }).points
         .map((point) => point.join(','))
         .join(' '),
-      width: bandWidth(road) * 1.15,
+      // 线宽与底图路带一致，置灰层完全盖住底图绿带，不压到两侧建筑
+      width: bandWidth(road),
     }))
+})
+
+/**
+ * 当前占道区域内可选道路：在置灰层之上按底图路网样式（外圈深绿 + 内圈浅绿）重绘。
+ *
+ * 置灰道路如果直接盖在底图绿带上，会在路口把可选道路「盖断」（竖向道路被横向置灰道路
+ * 切出一个缺口，看起来像断开的路线）。这里把可选道路重新画在置灰层上面，路口保持连续。
+ */
+const allowedRoadShapes = computed(() => {
+  if (!props.mutedIds.length) return []
+  const muted = new Set(props.mutedIds)
+  return roads.value
+    .filter((road) => !muted.has(road.id) && road.geometry.kind === 'polyline')
+    .map((road) => {
+      const band = bandWidth(road)
+      return {
+        id: road.id,
+        points: (road.geometry as { points: [number, number][] }).points
+          .map((point) => point.join(','))
+          .join(' '),
+        band,
+        inner: Math.max(0.8, band - 0.8),
+      }
+    })
 })
 
 /** 片区边界叠加层：多边形顶点拼成 points；字母标记取传入坐标或质心 */
@@ -542,6 +585,75 @@ const regionViews = computed(() =>
     return { ...region, points, cx, cy }
   }),
 )
+
+/** 按长度比例把折线切成前后两段：切点处线性插值，两段首尾相接、形状不变 */
+function splitPolylineAtRatio(
+  points: [number, number][],
+  ratio: number,
+): { before: [number, number][]; after: [number, number][] } {
+  const total = polylineLength(points)
+  if (total <= 0 || points.length < 2) return { before: points.slice(), after: points.slice() }
+  const target = Math.min(1, Math.max(0, ratio)) * total
+  const before: [number, number][] = [points[0]!]
+  const after: [number, number][] = []
+  let acc = 0
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!
+    const b = points[i]!
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (len <= 0) continue
+    if (acc + len < target) {
+      before.push(b)
+    } else if (acc >= target) {
+      if (!after.length) after.push(a)
+      after.push(b)
+    } else {
+      const t = (target - acc) / len
+      const cut: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+      before.push(cut)
+      after.push(cut, b)
+    }
+    acc += len
+  }
+  if (!after.length) after.push(points[points.length - 1]!)
+  return { before, after }
+}
+
+/** 分段截取模式：待分段道路的前后两段高亮 + 可拖动断点（位置由 ratio 决定） */
+const splitView = computed(() => {
+  const target = props.splitRoad
+  if (!target) return null
+  const road = roads.value.find((item) => item.id === target.featureId)
+  if (!road || road.geometry.kind !== 'polyline' || road.geometry.points.length < 2) return null
+  const points = road.geometry.points
+  const ratio = Math.min(0.995, Math.max(0.005, target.ratio))
+  const parts = splitPolylineAtRatio(points, ratio)
+  const cut = pointAlong(points, ratio)
+  const beforeDir = pointAlong(points, Math.max(0, ratio - 0.01))
+  const afterDir = pointAlong(points, Math.min(1, ratio + 0.01))
+  const dx = afterDir[0] - beforeDir[0]
+  const dy = afterDir[1] - beforeDir[1]
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len
+  const ny = dx / len
+  const width = bandWidth(road)
+  const r = Math.max(4.2, 5.5 * unit.value)
+  return {
+    points,
+    beforePoints: parts.before.map((point) => point.join(',')).join(' '),
+    afterPoints: parts.after.map((point) => point.join(',')).join(' '),
+    width: width * 1.08,
+    cut,
+    nx,
+    ny,
+    cutLen: width * 0.8,
+    cutWidth: Math.max(1.2, 1.6 * unit.value),
+    r,
+    strokeWidth: r * 0.46,
+    beforeColor: target.beforeColor,
+    afterColor: target.afterColor,
+  }
+})
 
 /**
  * 地图内不显示任何路名/注记。
@@ -1943,6 +2055,25 @@ function hitRoad(at: { x: number; y: number }): string | null {
   return best?.id ?? null
 }
 
+/** 分段截取模式命中：断点圆点或待分段道路本身都算按中（按住道路任意位置即可拖动断点） */
+function hitSplitRoad(at: { x: number; y: number }): boolean {
+  const target = splitView.value
+  if (!target || !props.splitRoad) return false
+  const screenPx = gesture.pointerType === 'mouse' ? 16 : 26
+  const tolerance = screenPx / Math.max(pxPerUnit(), 0.01)
+  if (Math.hypot(at.x - target.cut[0], at.y - target.cut[1]) <= Math.max(tolerance, target.r * 2.2)) {
+    return true
+  }
+  return distanceToPolyline([at.x, at.y], target.points) <= tolerance
+}
+
+/** 分段截取模式下指针位置对应道路上的长度比例 */
+function splitRatioAt(at: { x: number; y: number }): number | null {
+  const target = splitView.value
+  if (!target) return null
+  return ratioAtPoint([at.x, at.y], target.points)
+}
+
 /**
  * 气泡命中：气泡已经是屏幕坐标了，直接拿指针位置和屏幕矩形比，
  * 不用再把点换算回 viewBox（那样反而容易和渲染差一截）。
@@ -2027,6 +2158,8 @@ function onTouchStart(event: TouchEvent): void {
   dragging.value = false
   // 双指之前那根手指可能已经按在点位上：这次手势到此为止，别在松手后又接着拖点位
   if (gesture.marker) flushMarkerMove()
+  if (gesture.split) flushSplitMove()
+  gesture.split = false
   gesture.marker = null
   dragMarkerId.value = null
   // 清空指针表：Pointer Events 那边不再参与这次双指手势，避免与触摸捏合重复缩放
@@ -2080,8 +2213,29 @@ function onPointerDown(event: PointerEvent): void {
   gesture.rect = host.getBoundingClientRect()
   gesture.pointerType = event.pointerType || 'mouse'
   // 按在车辆点位上：这次拖动是在挪车，不是平移地图（只读点位不做判定，按上去照样平移）
-  const at = props.markerDraggable ? localPoint(event.clientX, event.clientY) : null
-  gesture.marker = at ? hitMarker(at) : null
+  const at = localPoint(event.clientX, event.clientY)
+  gesture.split = false
+  if (pointers.size === 1 && props.splitRoad && at && hitSplitRoad(at)) {
+    // 分段截取模式：按住断点或待分段道路任意位置 → 拖动断点调整截取位置（不平移地图）
+    gesture.split = true
+    gesture.marker = null
+    dragMarkerId.value = null
+    gesture.moved = false
+    gesture.startX = event.clientX
+    gesture.startY = event.clientY
+    gesture.lastDist = 0
+    gesture.lastMid = null
+    velocity.x = 0
+    velocity.y = 0
+    gesture.scroller = scrollParentOf(host)
+    pageScrolled = 0
+    scrollRest = 0
+    pageVelocity = 0
+    const ratio = splitRatioAt(at)
+    if (ratio !== null) queueSplitMove(ratio)
+    return
+  }
+  gesture.marker = props.markerDraggable && at ? hitMarker(at) : null
   // 正在拖的点位，它的气泡临时提到最上层，避免被相邻气泡压住看不见
   dragMarkerId.value = gesture.marker?.id ?? null
   // 按下就通知页面切卡片：点位 → 下方数据是「按下即联动」，不用等拖动或抬手
@@ -2109,6 +2263,7 @@ function onPointerDown(event: PointerEvent): void {
     // 否则捏合结束后松掉一根手指，点位会被剩下那根接着拖走
     if (gesture.marker) flushMarkerMove()
     gesture.marker = null
+    gesture.split = false
     dragMarkerId.value = null
   }
 }
@@ -2142,6 +2297,29 @@ function flushMarkerMove(): void {
   if (payload) emit('markerMove', payload.id, payload.atM)
 }
 
+/** 分段断点拖动回传：同样按帧合并，避免高频 pointermove 让上层反复重算 */
+let pendingSplitRatio: number | null = null
+let splitMoveFrame = 0
+
+function queueSplitMove(ratio: number): void {
+  pendingSplitRatio = ratio
+  if (splitMoveFrame) return
+  splitMoveFrame = requestAnimationFrame(() => {
+    splitMoveFrame = 0
+    flushSplitMove()
+  })
+}
+
+function flushSplitMove(): void {
+  if (splitMoveFrame) {
+    cancelAnimationFrame(splitMoveFrame)
+    splitMoveFrame = 0
+  }
+  const ratio = pendingSplitRatio
+  pendingSplitRatio = null
+  if (ratio !== null) emit('splitMove', ratio)
+}
+
 function onPointerMove(event: PointerEvent): void {
   const prev = pointers.get(event.pointerId)
   if (!prev) return
@@ -2153,6 +2331,16 @@ function onPointerMove(event: PointerEvent): void {
   }
   if (!props.interactive) return
   const list = [...pointers.values()]
+  if (gesture.split && list.length === 1) {
+    // 拖动分段断点：投影回待分段道路，沿道路移动截取位置
+    const at = localPoint(event.clientX, event.clientY)
+    if (at) {
+      const ratio = splitRatioAt(at)
+      if (ratio !== null) queueSplitMove(ratio)
+    }
+    gesture.moved = true
+    return
+  }
   if (gesture.marker && list.length === 1) {
     // 拖动车辆点位：投影回所属路段，换算成里程;超出该点位的可拖动区间就贴在边界上
     const at = localPoint(event.clientX, event.clientY)
@@ -2259,6 +2447,13 @@ function onPointerUp(event: PointerEvent): void {
   }
   if (pointers.size > 0) return
   dragging.value = false
+  if (gesture.split) {
+    // 拖完分段断点后这次抬起不再参与点选/双击判定；先把最后一帧还没派发的比例补发出去
+    flushSplitMove()
+    gesture.split = false
+    gesture.lastTapHit = true
+    return
+  }
   if (gesture.marker) {
     // 拖完点位后这次抬起不再参与点选/双击判定；先把最后一帧还没派发的里程补发出去
     flushMarkerMove()
@@ -2329,7 +2524,7 @@ function onPointerUp(event: PointerEvent): void {
   gesture.lastTapHit = Boolean(id)
   if (id) {
     if (event.pointerType !== 'mouse') guardGhostClick()
-    emit('roadClick', id)
+    emit('roadClick', id, { x: at.x, y: at.y })
     return
   }
   // 点在空白处：没有选中任何内容，只当作「我看地图」——让下方面板收下去
@@ -2345,6 +2540,8 @@ function onPointerCancel(event: PointerEvent): void {
     dragMarkerId.value = null
     // 取消时不丢当前落点：按最后一帧的值落库，卡片显示的位置与点位一致
     flushMarkerMove()
+    if (gesture.split) flushSplitMove()
+    gesture.split = false
   }
 }
 
@@ -2613,6 +2810,41 @@ defineExpose({ reset, getView })
             </g>
           </g>
 
+          <!-- 区域外道路置灰：视觉上区分当前占道区域的可选道路；可选道路随后按底图样式重绘在置灰层之上，避免路口被盖断 -->
+          <g v-if="mutedRoadShapes.length" class="map-muted-roads">
+            <polyline
+              v-for="road in mutedRoadShapes"
+              :key="`muted-${road.id}`"
+              :points="road.points"
+              fill="none"
+              stroke="#D5DCE5"
+              :stroke-width="road.width"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              opacity="0.92"
+            />
+          </g>
+          <g v-if="allowedRoadShapes.length" class="map-allowed-roads">
+            <template v-for="road in allowedRoadShapes" :key="`allowed-${road.id}`">
+              <polyline
+                :points="road.points"
+                fill="none"
+                stroke="#8ED390"
+                :stroke-width="road.band"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <polyline
+                :points="road.points"
+                fill="none"
+                stroke="#9AE59D"
+                :stroke-width="road.inner"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </template>
+          </g>
+
           <g>
             <template v-for="road in roadShapes" :key="road.id">
               <polyline
@@ -2626,18 +2858,46 @@ defineExpose({ reset, getView })
             </template>
           </g>
 
-          <!-- 区域外道路置灰：视觉上区分当前占道区域的可选道路，交界道路在所属区域下保持高亮可选 -->
-          <g v-if="mutedRoadShapes.length" class="map-muted-roads">
+          <!-- 分段截取模式：待分段道路前后两段高亮 + 可拖动断点 -->
+          <g v-if="splitView" class="map-split-overlay">
             <polyline
-              v-for="road in mutedRoadShapes"
-              :key="`muted-${road.id}`"
-              :points="road.points"
+              :points="splitView.beforePoints"
               fill="none"
-              stroke="#D5DCE5"
-              :stroke-width="road.width"
+              :stroke="splitView.beforeColor"
+              :stroke-width="splitView.width"
               stroke-linecap="round"
               stroke-linejoin="round"
-              opacity="0.92"
+            />
+            <polyline
+              :points="splitView.afterPoints"
+              fill="none"
+              :stroke="splitView.afterColor"
+              :stroke-width="splitView.width"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <line
+              :x1="splitView.cut[0] - splitView.nx * splitView.cutLen"
+              :y1="splitView.cut[1] - splitView.ny * splitView.cutLen"
+              :x2="splitView.cut[0] + splitView.nx * splitView.cutLen"
+              :y2="splitView.cut[1] + splitView.ny * splitView.cutLen"
+              stroke="#ffffff"
+              :stroke-width="splitView.cutWidth"
+              stroke-linecap="round"
+            />
+            <circle
+              :cx="splitView.cut[0]"
+              :cy="splitView.cut[1]"
+              :r="splitView.r"
+              fill="#ffffff"
+              stroke="#111827"
+              :stroke-width="splitView.strokeWidth"
+            />
+            <circle
+              :cx="splitView.cut[0]"
+              :cy="splitView.cut[1]"
+              :r="splitView.r * 0.42"
+              fill="#111827"
             />
           </g>
 

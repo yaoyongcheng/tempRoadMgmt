@@ -2,10 +2,12 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import AppIcon from '../ui/AppIcon.vue'
 
 const props = defineProps<{ tab: 'home' | 'work' | 'map' | 'live' | 'mine' }>()
 const auth = useAuthStore()
+const project = useProjectStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -20,22 +22,21 @@ const items = computed<TabItem[]>(() => {
   // 片区经理与场保部共用同一条底栏：审批 / 实时地图 / 占道总图 / 我的。
   // 两个角色在这两页上同权查看（后端 /api/map/live、/api/map/overview 对两者都开放），
   // 页内属于场保部的写操作由页面自身按 auth.isManager 收口。
-  if (auth.isApprover) {
-    return [
-      { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
-      { to: '/manager/live', id: 'live', label: '实时地图', icon: 'location' },
-      { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
-      { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
-    ]
-  }
-  // 劳务分包（含通用分包）：申请列表 / 实时地图 / 占道总图（只读） / 我的。
-  // 总图入口与审批角色一致，但页内无可写操作（按 auth.isManager 收口）。
-  return [
-    { to: '/labor', id: 'home', label: '占道申请', icon: 'doc' },
-    { to: '/labor/live', id: 'live', label: '实时地图', icon: 'location' },
-    { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
-    { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
-  ]
+  const all: TabItem[] = auth.isApprover
+    ? [
+        { to: '/manager', id: 'work', label: '占道审批', icon: 'clipboard' },
+        { to: '/manager/live', id: 'live', label: '实时地图', icon: 'location' },
+        { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
+        { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
+      ]
+    : [
+        { to: '/labor', id: 'home', label: '占道申请', icon: 'doc' },
+        { to: '/labor/live', id: 'live', label: '实时地图', icon: 'location' },
+        { to: '/map', id: 'map', label: '占道总图', icon: 'map' },
+        { to: '/mine', id: 'mine', label: '我的', icon: 'user' },
+      ]
+  // 按当前项目的功能入口配置隐藏被禁用模块（我的页始终保留，避免无路可走）
+  return all.filter((item) => item.id === 'mine' || !project.isModuleDisabled(item.id, 'biz'))
 })
 
 /**

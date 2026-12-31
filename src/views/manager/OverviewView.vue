@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { AppStatus, OccupyType, RoadTone } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useMapStore } from '@/stores/map'
@@ -29,7 +29,9 @@ import { bubbleHeadline, stopTitle } from '@/utils/occupyView'
 import { liveDeviceOf, type LiveShape } from '@/utils/liveRoads'
 import { roadLegends, resolveRoadColor, vehicleLegends } from '@/utils/mapLegends'
 import { occupyWidthText, unitAlias } from '@/utils/format'
-import { exportOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
+import { buildOverviewPdf, type OverviewNote, type OverviewMarker } from '@/utils/shareMap'
+import { openPdfPreview } from '@/composables/usePdfPreview'
+import { clearPrintIntent, hasPrintIntent, markPrintHandoffLanding, setPrintHandoffQuery } from '@/utils/printHandoff'
 import { roadBandWidth } from '@/utils/roadBand'
 import AppShell from '@/components/shell/AppShell.vue'
 import SiteMapView from '@/components/map/SiteMapView.vue'
@@ -105,6 +107,7 @@ const roadLegendItems = computed(() => roadLegends(false))
 const occupy = useOccupyStore()
 const ui = useUiStore()
 const router = useRouter()
+const route = useRoute()
 /**
  * 本页现场：从总图点气泡进详情 / 改单后返回，路由会把整页卸载再重建，
  * 不记住现场就会「时段回到当前周期、筛选回到全部、地图回到全景」。
@@ -166,10 +169,13 @@ function isAllowedCycle(value: string): boolean {
 
 /**
  * 当前选中的申请时段（周期起点日）。
- * 还原时接受两个可选周期或任意历史周期；无效 / 未来周期按默认（当前周期）走。
+ * 优先用 URL 交接参数（桌面图标 → Safari 自动导出时带上原周期），
+ * 其次还原现场快照；无效 / 未来周期按默认（当前周期）走。
  */
+const queryCycle =
+  typeof route.query.cycle === 'string' && isAllowedCycle(route.query.cycle) ? route.query.cycle : null
 const cycle = ref(
-  snapshot?.cycle && isAllowedCycle(snapshot.cycle) ? snapshot.cycle : earliestShiftDate(now.value),
+  queryCycle || (snapshot?.cycle && isAllowedCycle(snapshot.cycle) ? snapshot.cycle : earliestShiftDate(now.value)),
 )
 
 /** 当前是否选中历史周期（头部第三个 tab 高亮） */
@@ -178,7 +184,9 @@ const isHistoryCycle = computed(() => !periodDates.value.includes(cycle.value))
 /** 地图筛选档：只认三档里的合法值 */
 const focus = ref<Focus>(pickFocus(snapshot?.focus))
 /** 班次筛选档：默认「全天」，即不过滤（老快照没有该字段时也落到这里） */
-const shift = ref<ShiftId>(pickShift(snapshot?.shift))
+const shift = ref<ShiftId>(
+  (typeof route.query.shift === 'string' ? pickShift(route.query.shift) : null) ?? pickShift(snapshot?.shift),
+)
 /** 地图缩放与中心位置：交给 SiteMapView 挂载时还原 */
 const initialView = ref<MapViewState | null>(snapshot?.view ?? null)
 /** SiteMapView 上报的最新视图，卸载时写回现场 */
@@ -250,7 +258,17 @@ function scheduleSave(): void {
 
 watch([cycle, focus, shift], scheduleSave)
 
+/** 桌面图标 → Safari 交接时带上当前周期与班次，避免 Safari 里导出成默认周期的总图 */
+watch(
+  [cycle, shift],
+  () => {
+    setPrintHandoffQuery({ cycle: cycle.value, shift: shift.value })
+  },
+  { immediate: true },
+)
+
 onBeforeUnmount(() => {
+  setPrintHandoffQuery(null)
   stopMapUpdated?.()
   clearTimeout(saveTimer)
   if (detailTimer) {
@@ -595,6 +613,9 @@ function scheduleDayDetails(): void {
   }, 600)
 }
 
+/** iOS 桌面图标 → Safari 交接（?print=1）：总图加载完成后自动打开 PDF 预览，用户再点「打印」 */
+let printIntentDone = false
+
 async function loadOverview(): Promise<void> {
   const seq = ++requestSeq
   loading.value = true
@@ -613,6 +634,12 @@ async function loadOverview(): Promise<void> {
     meta.applyMeta(bundle.meta)
     overview.value = bundle.overview
     scheduleDayDetails()
+    if (!printIntentDone && hasPrintIntent(route)) {
+      printIntentDone = true
+      markPrintHandoffLanding()
+      clearPrintIntent(route, router.replace)
+      await exportPdf()
+    }
   } catch (error) {
     if (seq !== requestSeq) return
     overview.value = null
@@ -867,7 +894,7 @@ async function exportPdf(): Promise<void> {
     const endDay = nextDateISO(cycle.value)
     // 班次筛选也写进纸面件的标题与文件名：导出的图只含该班次的点位，不标出来会看不懂
     const shiftText = shift.value === 'all' ? '' : `（${shiftRange.value.label}）`
-    const result = await exportOverviewPdf({
+    const built = await buildOverviewPdf({
       period: `${shiftWindowText(cycle.value)}${shiftText}`,
       unit: profile.unit || '',
       contact: `${profile.name} ${profile.phone}`,
@@ -882,8 +909,8 @@ async function exportPdf(): Promise<void> {
       // 文件名里不能出现冒号（Windows 不允许），用「18时」代替 18:00
       filename: `每日临时占道申请总图 ${monthDayText(cycle.value)}18时-${monthDayText(endDay)}18时${shiftText}.pdf`,
     })
-    if (result === 'cancelled') return
-    ui.toast(result === 'saved' ? '已导出总图 PDF' : '已分享总图 PDF')
+    // 生成后进入全屏 PDF 预览：右上角「打印」、底部「保存 / 分享 PDF」
+    openPdfPreview(built)
   } catch {
     ui.toast('导出失败，请重试')
   } finally {

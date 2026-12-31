@@ -6,6 +6,7 @@ import { useOccupyStore } from '@/stores/occupy'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { useApplyPdfExport } from '@/composables/useApplyPdfExport'
+import { clearPrintIntent, hasPrintIntent, markPrintHandoffLanding } from '@/utils/printHandoff'
 import AppShell from '@/components/shell/AppShell.vue'
 import ApplyDetailSheet from '@/components/detail/ApplyDetailSheet.vue'
 import StateView from '@/components/ui/StateView.vue'
@@ -67,6 +68,9 @@ const action = computed<'withdraw' | 'copy' | 'continue' | null>(() => {
  *  劳务端表单不单列「申请单位」（只看自己提交的单），地图气泡仍带单位四字别名 */
 const { exporting, onExport } = useApplyPdfExport(app, { showUnit: false })
 
+/** iOS 桌面图标 → Safari 交接（?print=1）：进入详情后自动打开 PDF 预览，用户再点「打印」 */
+let printIntentDone = false
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
@@ -76,7 +80,16 @@ async function load(): Promise<void> {
     ? await occupy.loadDetail(id.value, undefined, true)
     : await occupy.loadDetail(id.value, auth.isApprover ? undefined : 'MINE')
   loading.value = false
-  if (!loaded) loadError.value = occupy.error || '没有这张单据'
+  if (!loaded) {
+    loadError.value = occupy.error || '没有这张单据'
+    return
+  }
+  if (!printIntentDone && hasPrintIntent(route)) {
+    printIntentDone = true
+    markPrintHandoffLanding()
+    clearPrintIntent(route, router.replace)
+    await onExport()
+  }
 }
 
 onMounted(() => {

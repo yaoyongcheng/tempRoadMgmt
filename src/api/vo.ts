@@ -550,6 +550,8 @@ export interface RoadDistrictVO {
   name: string
   description: string
   color: string
+  /** 片区边界多边形（地图坐标）；地图更新后后端按它重算片区道路范围 */
+  regionPoints?: [number, number][]
   roadIds: string[]
   roads: DistrictRoadVO[]
   accountIds: number[]
@@ -558,6 +560,31 @@ export interface RoadDistrictVO {
   accountCount: number
   createdAt?: string
   updatedAt?: string
+}
+
+/** 手动分段后生成的其中一段道路（名称与原道路一致） */
+export interface DistrictRoadSplitSegmentVO {
+  featureId: string
+  name: string
+  lengthM: number
+  segmentNo: number
+}
+
+/** 手动分段结果：原路段在点击位置被打断为两段（名称保持不变） */
+export interface DistrictRoadSplitVO {
+  parentFeatureId: string
+  name: string
+  segments: DistrictRoadSplitSegmentVO[]
+  /** 划入当前片区的分段 id */
+  takenFeatureId: string
+  /** 留在原片区的分段 id */
+  keptFeatureId: string
+}
+
+/** 手动分段接口返回：分段结果 + 当前片区最新道路范围 */
+export interface DistrictRoadSplitResultVO {
+  district: RoadDistrictVO
+  split: DistrictRoadSplitVO
 }
 
 /** 图例形状可选项（内置项 + 现有图例中使用过的自定义形状） */
@@ -626,6 +653,24 @@ export interface MapEditorLaunchVO {
   tokenExpiresAt: number
   userInfo: MapEditorUserInfoVO
   permissions: string[]
+}
+
+/** 项目配置（GET /api/projects）：管理台名称与移动端名称可不同 */
+export interface ProjectVO {
+  code: string
+  name: string
+  adminName: string
+  mobileName: string
+  default: boolean
+  mobileKey: string
+  mobileEnabled: boolean
+  mobileEntry?: string
+  disabledModules: string[]
+}
+
+export interface ProjectListVO {
+  defaultProject: string
+  projects: ProjectVO[]
 }
 
 /** 当前用户申请表单历史填写记录（模糊匹配候选项，最新在前） */

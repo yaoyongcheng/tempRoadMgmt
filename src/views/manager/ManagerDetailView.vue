@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { ApiError } from '@/api/http'
 import { useApplyPdfExport } from '@/composables/useApplyPdfExport'
+import { clearPrintIntent, hasPrintIntent, markPrintHandoffLanding } from '@/utils/printHandoff'
 import AppShell from '@/components/shell/AppShell.vue'
 import ApplyDetailSheet from '@/components/detail/ApplyDetailSheet.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
@@ -66,20 +67,32 @@ const canEdit = computed(
         app.value?.status === 'APPROVED')),
 )
 
+/**
+ * 导出 PDF：与劳务端申请详情同一份实现（composables/useApplyPdfExport）。
+ * 导出内容是单据本身，与角色无关；管理端同样是右上角同一个按钮、同样的文案与提示。
+ */
+const { exporting, onExport } = useApplyPdfExport(app)
+
+/** iOS 桌面图标 → Safari 交接（?print=1）：进入详情后自动打开 PDF 预览，用户再点「打印」 */
+let printIntentDone = false
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   // 从占道总图气泡进入时不按片区拦截：任何片区经理都能查看单据详情
   const loaded = await occupy.loadDetail(id.value, undefined, fromMap.value)
   loading.value = false
-  if (!loaded) loadError.value = occupy.error || '没有这张单据'
+  if (!loaded) {
+    loadError.value = occupy.error || '没有这张单据'
+    return
+  }
+  if (!printIntentDone && hasPrintIntent(route)) {
+    printIntentDone = true
+    markPrintHandoffLanding()
+    clearPrintIntent(route, router.replace)
+    await onExport()
+  }
 }
-
-/**
- * 导出 PDF：与劳务端申请详情同一份实现（composables/useApplyPdfExport）。
- * 导出内容是单据本身，与角色无关；管理端同样是右上角同一个按钮、同样的文案与提示。
- */
-const { exporting, onExport } = useApplyPdfExport(app)
 
 onMounted(() => {
   void load()
